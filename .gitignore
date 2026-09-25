@@ -21,5 +21,10 @@ results/
 problems/
 icarus-dynamics-main/
 
+# Local environment (tokens, machine paths); .env.template documents the shape and stays tracked
+.env
+.env.*
+!.env.template
+
 # Local-only agent instructions (reference private notes)
 CLAUDE.md
