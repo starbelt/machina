@@ -58,7 +58,7 @@ import numpy as np
 import machina.swapc  # noqa: F401
 from machina.library import registry
 from machina.solver.backend import SolverBackend
-from machina.viz import build_nlp_graph, draw_nlp_graph
+from machina.viz.graph import build_nlp_graph, draw_nlp_graph
 
 # ---------------------------------------------------------------------------
 # Problem data

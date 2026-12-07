@@ -24,7 +24,7 @@ from machina.astro import coverage, geometry, signals, transforms  # noqa: F401
 
 # isort: split
 # Phase 4c modules, appended so the Phase 3 factories keep registering first.
-from machina.astro import beam, relative  # noqa: F401
+from machina.astro import beam, relative, time  # noqa: F401
 from machina.astro.components.single_sat_coverage import SingleSatCoverage
 
 __all__ = ["signals", "SingleSatCoverage"]
