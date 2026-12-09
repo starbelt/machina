@@ -109,7 +109,7 @@ Problems found and their resolutions:
 | An exception in a `Clock` or `Scene` event listener stops the CesiumJS render loop. On the clock there is no message | Every such listener is wrapped by `errors.listener()`, which shows the error as a card |
 | An exception in the `nlpsol` iteration callback stops IPOPT with `User_Requested_Stop` and raises no Python error | The recorder only copies data. `solve()` raises after the solver returns |
 | An earlier, unscaled coverage problem converged only with a loosened IPOPT tolerance and stopped 23 % short of the optimum | `p` is scaled by the Earth radius and the altitude constraints by its square. The default tolerance is kept |
-| The IPOPT iteration count depends on the CasADi version: 29 with 3.7.2, 21 with 3.8.1. The optimum is the same | No test and no page element depends on the count |
+| The IPOPT iteration count depends on the CasADi build: 29 with 3.7.2 and 21 with 3.8.1 on Windows, 18 on the GitHub Actions runner (Linux). The optimum is the same | No test and no page element depends on the count |
 
 ### Result
 
@@ -128,7 +128,9 @@ Problems found and their resolutions:
 | RAAN | 240.00 deg | 234.29 deg |
 | Period | 94.6 min | 110.6 min |
 
-- IPOPT status: `Solve_Succeeded`, 29 iterations (CasADi 3.7.2).
+- IPOPT status: `Solve_Succeeded`, 29 iterations (CasADi 3.7.2, Windows). The public
+  demonstration is solved on the GitHub Actions runner in 18 iterations and reaches the
+  same objective, 8.89 %.
 - `J` by iterate, in percent: 2.27, 5.45, 7.39, 8.06, 8.74, 8.87, 8.88, 8.89. Later iterates
   change `J` by less than 0.01.
 - The solution is 3.91 times the initial guess.
@@ -320,15 +322,13 @@ https://starbelt.github.io/machina/
 
 ### Visuals
 
-The first image is at the top of this document. TODO: add the other two screenshots and
-the recording. Those files do not exist yet.
+![Iterate 3 of the solve, on the public demonstration](img/iterates.png)
 
 | View | File |
 |---|---|
-| Solution, all panels | [`img/overview.png`](img/overview.png) |
-| Site camera during a pass | `img/site-pass.png` |
-| Iterate selected on the slider | `img/iterates.png` |
-| Screen recording | `img/viewer.mp4` or a link |
+| Solution, all panels | [`img/overview.png`](img/overview.png), at the top of this document |
+| Iterate 3 selected on the slider | [`img/iterates.png`](img/iterates.png), above |
+| Screen recording | `img/viewer.mp4`, in the submission archive only. The file is 179 MB and is not stored in the repository |
 
 ### Run locally
 
