@@ -522,8 +522,93 @@ class TestPropagateUniversal:
         assert abs(dt_opt - dt_quarter) < 60.0   # within 60 s of analytical quarter period
 
     def test_transform_registry_count(self):
-        """Phase 3b's 7 transform.* entries plus Phase 4c's transform.roe_to_rtn."""
+        """Phase 3b's 7 transform.* entries, Phase 4c's transform.roe_to_rtn, and the
+        time-aware pair transform.mee_time_of_flight and transform.eci_to_ecef."""
         transforms = registry.list_by_domain('transform')
-        assert len(transforms) == 8, (
-            f"Expected 8 transform factories, got {len(transforms)}: {transforms}"
+        assert len(transforms) == 10, (
+            f"Expected 10 transform factories, got {len(transforms)}: {transforms}"
         )
+
+
+# ===========================================================================
+# transform.mee_time_of_flight
+# ===========================================================================
+
+def _time_of_flight(mee, L, mu=MU):
+    fd = registry.get('transform.mee_time_of_flight')(mu=mu)
+    return float(fd.function(ca.DM(mee), ca.DM(float(L))))
+
+
+def _mee_state(mee, mu=MU):
+    """(r, v) in ECI of an element set, as numpy arrays."""
+    r_dm, v_dm = registry.get('transform.mee_to_eci')(mu=mu).function(ca.DM(mee))
+    return np.array(r_dm).flatten(), np.array(v_dm).flatten()
+
+
+# a = 8000 km, e = 0.2 with the eccentricity vector off both axes, i = 55 deg, RAAN = 40 deg.
+_ECC = (0.2 * math.cos(1.1), 0.2 * math.sin(1.1))
+_INC = (math.tan(math.radians(55.0) / 2.0) * math.cos(math.radians(40.0)),
+        math.tan(math.radians(55.0) / 2.0) * math.sin(math.radians(40.0)))
+_ELLIPSE = [8000.0 * (1.0 - 0.2 ** 2), _ECC[0], _ECC[1], _INC[0], _INC[1], 0.7]
+
+
+class TestMeeTimeOfFlight:
+    """Kepler's equation solved for the time: a closed form of the elements."""
+
+    def test_one_turn_is_one_period(self):
+        dt = _time_of_flight(_ELLIPSE, _ELLIPSE[5] + 2.0 * math.pi)
+        np.testing.assert_allclose(dt, _orbit_period(8000.0), rtol=1e-13)
+
+    def test_perigee_to_apogee_is_half_a_period(self):
+        mee = [8000.0 * (1.0 - 0.3 ** 2), 0.3, 0.0, 0.1, 0.2, 0.0]   # perigee at L = 0
+        np.testing.assert_allclose(_time_of_flight(mee, math.pi), _orbit_period(8000.0) / 2.0,
+                                   rtol=1e-13)
+
+    def test_circular_orbit_is_uniform_motion(self):
+        mee = [7000.0, 0.0, 0.0, 0.3, -0.2, 1.0]
+        mean_motion = math.sqrt(MU / 7000.0 ** 3)
+        for swept in (0.4, 3.0, 2.0 * math.pi * 3.0 + 1.0):
+            np.testing.assert_allclose(_time_of_flight(mee, 1.0 + swept), swept / mean_motion,
+                                       rtol=1e-13)
+
+    @pytest.mark.parametrize("swept", [0.3, 2.0, 5.0, 2.0 * math.pi * 3.0 + 1.0])
+    def test_matches_the_universal_propagator(self, swept):
+        """The state at L, and the state at L0 propagated by the time of flight, are one state."""
+        start = list(_ELLIPSE)
+        stop = start[:5] + [start[5] + swept]
+        dt = _time_of_flight(start, stop[5])
+        r0, v0 = _mee_state(start)
+        r_prop, v_prop = _eval_propagate(r0, v0, dt)
+        r_stop, v_stop = _mee_state(stop)
+        np.testing.assert_allclose(r_prop, r_stop, atol=1e-6)
+        np.testing.assert_allclose(v_prop, v_stop, atol=1e-9)
+
+    def test_backwards_is_negative_and_legs_add(self):
+        start = list(_ELLIPSE)
+        middle = start[:5] + [start[5] + 1.3]
+        there = _time_of_flight(start, middle[5])
+        np.testing.assert_allclose(_time_of_flight(middle, start[5]), -there, rtol=1e-12)
+        whole = _time_of_flight(start, start[5] + 4.0)
+        np.testing.assert_allclose(there + _time_of_flight(middle, start[5] + 4.0), whole,
+                                   rtol=1e-12)
+
+    def test_zero_sweep_is_zero_time(self):
+        assert _time_of_flight(_ELLIPSE, _ELLIPSE[5]) == 0.0
+
+    def test_value_and_gradient_are_finite_at_zero_eccentricity(self):
+        """No atan2(g, f): the circular orbit, a common initial guess, is a regular point."""
+        fn = registry.get('transform.mee_time_of_flight')(mu=MU).function
+        args = fn.sx_in()
+        gradient = ca.Function('tof_gradient', args, [ca.jacobian(fn(*args), args[0])])
+        mee = ca.DM([7000.0, 0.0, 0.0, 0.3, -0.2, 1.0])
+        out = np.array(gradient(mee, ca.DM(4.0)))
+        assert np.all(np.isfinite(out))
+        assert out[0, 0] > 0.0          # a larger orbit takes longer
+        assert out[0, 5] < 0.0          # a later start leaves less to fly
+
+    def test_registry_interface(self):
+        fn = registry.get('transform.mee_time_of_flight')(mu=MU).function
+        assert registry.registered_in('transform.mee_time_of_flight') == 'machina.astro.transforms'
+        assert [fn.name_in(i) for i in range(fn.n_in())] == ['mee', 'L']
+        assert [fn.name_out(i) for i in range(fn.n_out())] == ['dt']
+        assert fn.size_in(0) == (6, 1)

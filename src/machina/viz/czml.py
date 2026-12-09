@@ -16,13 +16,14 @@ writes LF, so two runs of the same scene give the same bytes.
 import json
 import math
 import numbers
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 __all__ = [
-    "iso", "interval", "document", "packet",
+    "iso", "instant", "interval", "document", "packet",
     "sampled_position", "constant_position", "cartographic_position", "reference_position",
     "rgba", "lerp_color", "point", "label", "path", "model", "cylinder", "polyline",
+    "boolean_intervals", "link", "sampled_number",
     "dumps", "write",
 ]
 
@@ -64,6 +65,19 @@ def iso(t) -> str:
     if t.microsecond:
         text += f".{t.microsecond:06d}".rstrip("0")
     return text + "Z"
+
+
+def instant(t) -> datetime:
+    """The naive UTC ``datetime`` of a ``datetime`` or of a string :func:`iso` accepts."""
+    if isinstance(t, datetime):
+        return t if t.tzinfo is None else t.astimezone(timezone.utc).replace(tzinfo=None)
+    text = iso(t)
+    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    raise ValueError(f"czml.instant: {text!r} is not a UTC instant like '2026-12-08T00:00:00Z'")
 
 
 def interval(start, stop) -> str:
@@ -278,9 +292,11 @@ def path(*, lead_s, trail_s, color, width=1.0, resolution_s=10.0, show=True) -> 
 def model(uri, *, scale=1.0, minimum_pixel_size=64, maximum_scale=None, show=True) -> dict:
     """A glTF model at the entity's position.
 
-    ``uri`` is relative to the page (``models/sat.glb``). ``minimum_pixel_size``
-    keeps a true-scale spacecraft visible from orbit-viewing distances, where
-    its real size is a fraction of a pixel.
+    A relative ``uri`` is resolved against the address of the CZML file that
+    holds the packet, not against the page: ``models/sat.glb`` for a CZML file
+    beside the page, ``../models/sat.glb`` for one a folder down.
+    ``minimum_pixel_size`` keeps a true-scale spacecraft visible from
+    orbit-viewing distances, where its real size is a fraction of a pixel.
     """
     out = {
         "gltf": str(uri),
@@ -338,6 +354,86 @@ def polyline(positions_m, color, *, width=2.0, arc_type="NONE") -> dict:
         "arcType": arc_type,
         "material": {"solidColor": {"color": _color(color)}},
     }
+
+
+# ---------------------------------------------------------------------------
+# Time-dynamic values
+# ---------------------------------------------------------------------------
+
+def boolean_intervals(epoch, spans_s, start_s, stop_s) -> list:
+    """An interval-valued boolean over ``[start_s, stop_s]``: true inside each span, false between.
+
+    ``spans_s`` are ``(begin, end)`` pairs in seconds after ``epoch``,
+    increasing and disjoint; they are clipped to the range. The gaps are
+    written out as false instead of left open, because CesiumJS reads an
+    undefined ``show`` as true. Use it as the ``show`` of :func:`link`.
+    """
+    origin = instant(epoch)
+    start, stop = float(start_s), float(stop_s)
+    if not stop > start:
+        raise ValueError(f"czml.boolean_intervals: the range [{start}, {stop}] is empty")
+
+    def piece(begin, end, value):
+        return {"interval": interval(origin + timedelta(seconds=begin),
+                                     origin + timedelta(seconds=end)), "boolean": value}
+
+    out, cursor = [], start
+    for begin, end in spans_s:
+        begin, end = max(float(begin), start), min(float(end), stop)
+        if begin < cursor or end < begin:
+            raise ValueError(
+                f"czml.boolean_intervals: spans must be increasing and disjoint inside "
+                f"[{start}, {stop}]; ({begin}, {end}) starts before {cursor} or ends before "
+                f"it begins")
+        if end == begin:
+            continue
+        if begin > cursor:
+            out.append(piece(cursor, begin, False))
+        out.append(piece(begin, end, True))
+        cursor = end
+    if cursor < stop:
+        out.append(piece(cursor, stop, False))
+    return out
+
+
+def link(from_id, to_id, color, *, width=2.0, show=True) -> dict:
+    """A straight line between two entities of the same document, by reference.
+
+    A ``polyline`` whose ends follow the two positions. ``show`` is a bool
+    or the list :func:`boolean_intervals` returns, which draws the line only
+    inside those intervals (a link that exists during a pass).
+    """
+    for entity_id in (from_id, to_id):
+        if not isinstance(entity_id, str) or not entity_id or "#" in entity_id or "\\" in entity_id:
+            raise ValueError(
+                f"czml.link: entity id {entity_id!r} must be a non-empty string without '#' or "
+                f"a backslash; a CZML reference reads them as separators")
+    return {
+        "positions": {"references": [f"{from_id}#position", f"{to_id}#position"]},
+        "width": float(width),
+        "arcType": "NONE",
+        "material": {"solidColor": {"color": _color(color)}},
+        "show": show if isinstance(show, list) else bool(show),
+    }
+
+
+def sampled_number(epoch, t_s, values) -> dict:
+    """A number sampled in time, for an entry of ``properties``; CesiumJS interpolates linearly.
+
+    ``entity.properties.<name>.getValue(time)`` reads it in the page.
+    """
+    times = [float(t) for t in t_s]
+    samples = [float(v) for v in values]
+    if len(times) != len(samples) or len(times) < 2:
+        raise ValueError(
+            f"czml.sampled_number: need two equal-length series of at least two samples, got "
+            f"{len(times)} times and {len(samples)} values")
+    if any(later <= earlier for earlier, later in zip(times, times[1:])):
+        raise ValueError("czml.sampled_number: times must increase strictly")
+    flat = []
+    for t, v in zip(times, samples):
+        flat.extend((t, v))
+    return {"epoch": iso(epoch), "number": flat}
 
 
 # ---------------------------------------------------------------------------

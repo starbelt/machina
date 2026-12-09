@@ -9,13 +9,14 @@ from machina.solver.records import (
     ParameterRecord,
     VariableRecord,
 )
-from machina.solver.result import ConstraintValue, SolutionResult
+from machina.solver.result import ConstraintValue, IterateLog, SolutionResult
 
 __all__ = [
     "SolverBackend",
     "SolutionResult",
     "SolverError",
     "ConstraintValue",
+    "IterateLog",
     "VariableRecord",
     "ParameterRecord",
     "ConstraintRecord",

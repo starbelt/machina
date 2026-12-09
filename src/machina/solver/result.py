@@ -23,6 +23,127 @@ class ConstraintValue:
         return np.maximum(0.0, np.maximum(self.lb - self.value, self.value - self.ub))
 
 
+def _entry(layout: tuple, name: str, kind: str, where: str):
+    for entry in layout:
+        if entry.name == name:
+            return entry
+    raise KeyError(
+        f"No {kind} named '{name}' in this {where}. "
+        f"Available: {[e.name for e in layout]}"
+    )
+
+
+def _natural(flat: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    return flat.reshape(shape, order='F') if shape[1] > 1 else flat
+
+
+@dataclass(eq=False)
+class IterateLog:
+    """
+    Every point the solver visited during one ``solve()``, in physical units.
+
+    A backend built with ``build(record=True)`` attaches one of these to each
+    result as ``result.iterates``. Row ``k`` of every array belongs to iterate
+    ``k``; there are ``iterations + 1`` rows, because row 0 is the point the
+    solver started from. Like the result itself, the log holds plain numpy
+    arrays and can be pickled.
+
+    What the rows are (measured, see ``machina.solver.recorder``):
+
+    * Row 0 is the solver's starting point. For IPOPT that is the initial
+      guess only when the guess is off its bounds; a guess that sits on a
+      bound is moved slightly inside before the first iteration.
+    * For a solve that converged, the last row is the solution: it equals
+      ``x_opt``, ``f_opt``, ``g_opt``, ``lam_x`` and ``lam_g`` exactly.
+    * ``g`` is the constraint vector evaluated at that row's ``x``.
+    * There is no ``lam_p`` per iterate: the solver only reports it at the end
+      (``result.lam_p``).
+
+    ``inf_pr``, ``inf_du`` and ``mu`` are IPOPT's own primal infeasibility,
+    dual infeasibility and barrier parameter per iterate, as IPOPT reports
+    them: in the units the solver works in, which are the scaled ones when the
+    problem is scaled. They are ``None`` for a plugin that does not report
+    them.
+
+    ``tolerance`` is the convergence tolerance the solver was built with
+    (IPOPT's ``tol``): the level ``inf_pr`` and ``inf_du`` have to come under.
+    IPOPT's own stopping test divides the dual infeasibility by a scaling
+    factor of 1 or more first, so the two series say how far the solve is from
+    done, not the exact iteration it stops at. ``None`` for a plugin without
+    one such number.
+    """
+
+    # Decision vector per iterate, shape (iterates, n_x), laid out like the
+    # flat x vector (see ``x_layout``; matrix variables are column-major).
+    x: np.ndarray
+
+    # Objective per iterate, shape (iterates,).
+    f: np.ndarray
+
+    # Constraint vector per iterate, shape (iterates, n_g).
+    g: np.ndarray
+
+    # Multipliers on the variable bounds and on the constraints per iterate,
+    # shapes (iterates, n_x) and (iterates, n_g), CasADi's sign convention.
+    lam_x: np.ndarray
+    lam_g: np.ndarray
+
+    # Flat-vector layouts (tuples of LayoutEntry) for x and g.
+    x_layout: tuple = ()
+    g_layout: tuple = ()
+
+    inf_pr: np.ndarray | None = None
+    inf_du: np.ndarray | None = None
+    mu: np.ndarray | None = None
+
+    # The solver's convergence tolerance, or None (see the class docstring).
+    tolerance: float | None = None
+
+    # nlpsol plugin that produced these iterates.
+    plugin: str = ""
+
+    def __len__(self) -> int:
+        """Number of iterates: the solver's iteration count plus one."""
+        return int(self.f.shape[0])
+
+    def _row(self, k: int) -> int:
+        n = len(self)
+        if not -n <= k < n:
+            raise IndexError(
+                f"Iterate {k} does not exist: this log has {n} iterates, "
+                f"numbered 0 to {n - 1}."
+            )
+        return k % n
+
+    def point(self, k: int) -> dict[str, np.ndarray]:
+        """
+        Iterate ``k`` as ``{variable name: value}``, each value in the
+        variable's own shape: the same form as ``result.x_opt``. Negative
+        ``k`` counts from the end, so ``point(-1)`` is the last iterate.
+        """
+        row = self.x[self._row(k)]
+        return {entry.name: _natural(row[entry.slice].copy(), entry.shape)
+                for entry in self.x_layout}
+
+    def variable(self, name: str) -> np.ndarray:
+        """
+        One variable across the iterates, shape (iterates, elements). A matrix
+        variable is flattened column-major, as in the flat x vector.
+        """
+        entry = _entry(self.x_layout, name, 'variable', 'iterate log')
+        return self.x[:, entry.slice]
+
+    def constraint(self, name: str) -> np.ndarray:
+        """One named constraint across the iterates, shape (iterates, rows)."""
+        entry = _entry(self.g_layout, name, 'constraint', 'iterate log')
+        return self.g[:, entry.slice]
+
+    def multiplier(self, name: str) -> np.ndarray:
+        """The multipliers of one named constraint, shape (iterates, rows)."""
+        entry = _entry(self.g_layout, name, 'constraint', 'iterate log')
+        return self.lam_g[:, entry.slice]
+
+
 @dataclass
 class SolutionResult:
     """
@@ -134,6 +255,10 @@ class SolutionResult:
     p_layout: tuple = ()
     g_layout: tuple = ()
 
+    # Every point the solver visited, when the backend was built with
+    # build(record=True); None otherwise.
+    iterates: IterateLog | None = None
+
     def __getitem__(self, name: str) -> np.ndarray:
         """Shorthand for ``result.x_opt[name]``."""
         return self.x_opt[name]
@@ -144,17 +269,11 @@ class SolutionResult:
 
     @staticmethod
     def _find(layout: tuple, name: str, kind: str):
-        for entry in layout:
-            if entry.name == name:
-                return entry
-        raise KeyError(
-            f"No {kind} named '{name}' in this result. "
-            f"Available: {[e.name for e in layout]}"
-        )
+        return _entry(layout, name, kind, 'result')
 
     @staticmethod
     def _natural(flat: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
-        return flat.reshape(shape, order='F') if shape[1] > 1 else flat
+        return _natural(flat, shape)
 
     def constraint(self, name: str, tol: float = 1e-6) -> ConstraintValue:
         """

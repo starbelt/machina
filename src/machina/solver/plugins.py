@@ -29,6 +29,15 @@ class PluginSpec:
     # nlpsol construction, which is why the backend keeps a second solver.
     warm_start: dict = field(default_factory=dict)
     supports_discrete: bool = False
+    # True when the plugin calls nlpsol's ``iteration_callback`` once per
+    # iteration, which ``build(record=True)`` relies on. Measured: IPOPT and
+    # sqpmethod do; bonmin and fatrop accept the option and never call it. A
+    # plugin that has not been measured stays False.
+    iteration_callback: bool = False
+    # The option holding the tolerance the plugin's per-iterate convergence
+    # measures are compared with (IPOPT's ``tol`` for ``inf_pr`` and
+    # ``inf_du``); empty when the plugin has no such single number.
+    tolerance_option: str = ''
 
     @property
     def prefix(self) -> str:
@@ -66,6 +75,8 @@ _SPECS: dict[str, PluginSpec] = {
             'ipopt.warm_start_mult_bound_push':  _WARM_PUSH,
             'ipopt.mu_init':                     1e-6,
         },
+        iteration_callback=True,
+        tolerance_option='ipopt.tol',
     ),
     'bonmin': PluginSpec(
         name='bonmin',
@@ -94,6 +105,7 @@ _SPECS: dict[str, PluginSpec] = {
             'print_status':    False,
             'qpsol_options':   dict(_QRQP_QUIET),
         },
+        iteration_callback=True,
     ),
     'fatrop': PluginSpec(
         name='fatrop',

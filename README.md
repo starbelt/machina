@@ -20,6 +20,10 @@ machina is the shared core of two projects and is consumed by each as a git subm
 Log, Roadmap, plus the math notes). This repo carries code, tests and docstrings; `make help`
 lists the developer commands.
 
+The CesiumJS viewer (`machina.viz.viewer`) is documented in
+[docs/viewer/README.md](docs/viewer/README.md). Demonstration:
+https://starbelt.github.io/machina/
+
 ## Status
 
 Revived September 2026. The solver backend (Phase 1), the component graph and params pipeline
@@ -126,7 +130,7 @@ sets `MPLBACKEND=Agg`).
 | `src/machina/rigid/`, `src/machina/aero/` | frames `ned/frd`, rigid-body signals and quaternion kinematics (skeleton); placeholder | no |
 | `src/machina/study/` | `sweep`/`SweepTable` (warm-started grid re-solves, byte-stable CSV), `Evaluator` (a model's signals at given leaf values, no solve), the Pareto layer (`nondominated`, `excluded`, `normalize`, `weighted_sweep`, `epsilon_constraint`) over any table | no (import machina.study explicitly; numpy only, pandas on call) |
 | `src/machina/report/` | planned (Phase 4b): LaTeX/Markdown tables and equations of a compiled problem, with provenance | no |
-| `src/machina/viz/` | `graph.py`: the NLP-level graph view used by three examples (needs the `viz` extra); `czml.py` and `cesium.py`: CZML packets and a static CesiumJS site of a solved design, no dependency (the browser renders; ion token from `.env`, never committed) | no |
+| `src/machina/viz/` | `graph.py`: the NLP-level graph view used by three examples (needs the `viz` extra); `czml.py`: CZML packets, no dependency; `viewer.py` and `viewer_page/`: one browser window on a problem and its solve, written as static files (CesiumJS renders; ion token from `.env`, never committed) | no |
 | `examples/`, `tests/`, `scripts/` | runnable examples; pytest suite; the determinism probe behind `make determinism` | — |
 
 `import machina` is the core only: no pack, no plotting library, nothing that needs an orbit to

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>machina viewer</title>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
+    <!-- config.js is generated with the bundle and holds the Cesium ion token -->
+    <script src="config.js"></script>
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Cesium.js"></script>
+  </head>
+  <body>
+    <div id="globe"></div>
+
+    <!-- Everything over the globe: the bar, then a stage the panels are placed in. -->
+    <div id="ui">
+      <header id="bar" class="glass">
+        <h1 id="title">machina viewer</h1>
+        <div id="headline" class="headline" hidden></div>
+        <div id="designs" class="segmented" role="tablist" aria-label="Design"></div>
+        <div id="cameras" class="segmented" aria-label="Camera"></div>
+      </header>
+
+      <div id="stage">
+        <aside id="panel-problem" class="panel glass left">
+          <button class="panel-title" aria-expanded="true">Problem</button>
+          <div class="panel-body"></div>
+        </aside>
+
+        <aside id="panel-access" class="panel glass right">
+          <button class="panel-title" aria-expanded="true">Access</button>
+          <div class="panel-body"></div>
+        </aside>
+
+        <aside id="panel-iterates" class="panel glass bottom" hidden>
+          <button class="panel-title" aria-expanded="true">Iterates<span class="chip"></span></button>
+          <div class="panel-body"></div>
+        </aside>
+
+        <div id="errors" role="alert" aria-live="assertive"></div>
+      </div>
+    </div>
+
+    <div id="status" class="glass" hidden></div>
+
+    <footer id="credit">Nathan Collins &middot; machina</footer>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

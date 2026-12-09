@@ -1,6 +1,11 @@
 name: pages
 
-# Builds the Cesium viewer site and publishes it at https://starbelt.github.io/machina/.
+# Builds the machina viewer and publishes it at https://starbelt.github.io/machina/.
+#
+# The site is the bundle of examples/coverage_viewer.py: the runner solves the DC coverage
+# problem (recording the solver's iterates) and machina.viz.viewer writes the page, the
+# problem, and one design per iterate. A solve that fails stops the build, and the site that
+# is already published stays up.
 #
 # Repository setup this workflow needs (Settings):
 #   * Pages > Source: "GitHub Actions".
@@ -60,12 +65,32 @@ jobs:
         env:
           CESIUM_ION_TOKEN: ${{ secrets.CESIUM_ION_TOKEN }}
           MPLBACKEND: Agg
-        run: python examples/coverage_cesium.py --outdir build/site --models build/models
+        run: python examples/coverage_viewer.py --outdir build/site --models build/models
       - name: Check the site is complete
         run: |
-          for f in index.html app.js config.js scene.czml scene.json; do
+          for f in index.html app.js config.js manifest.json problem.json iterates.json; do
             test -s "build/site/$f" || { echo "::error title=Site incomplete::build/site/$f is missing or empty"; exit 1; }
           done
+          # Every design and model the manifest names: the page fetches them one at a time,
+          # so a missing one would only show when a reader reaches it.
+          python - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          site = pathlib.Path("build/site")
+          manifest = json.loads((site / "manifest.json").read_text(encoding="utf-8"))
+          files = [name for design in manifest["designs"]
+                   for name in (design["data"], design["czml"]) if name]
+          files += list(manifest["models"].values())
+          missing = [name for name in files
+                     if not (site / name).is_file() or (site / name).stat().st_size == 0]
+          if missing:
+              print(f"::error title=Site incomplete::manifest.json names files that are "
+                    f"missing or empty: {missing}")
+              sys.exit(1)
+          print(f"{len(manifest['designs'])} designs, {len(files)} files, all present")
+          PY
       - uses: actions/upload-pages-artifact@v5
         with:
           path: build/site

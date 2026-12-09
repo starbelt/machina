@@ -956,3 +956,30 @@ class TestLifecycle:
         assert problem.compile() is problem
         assert problem.build() is problem
         assert problem.backend.is_built
+
+
+class TestRecordingIterates:
+
+    def test_a_plain_build_records_nothing(self):
+        problem, result = solved_fleet()
+        assert not problem.backend.records_iterates
+        assert result.iterates is None
+
+    def test_record_true_logs_every_iterate_by_quantity_path(self):
+        problem = fleet().compile()
+        assert problem.build(record=True) is problem
+        result = problem.solve()
+        log = result.iterates
+        assert problem.backend.records_iterates
+        assert len(log) == result.iterations + 1
+        assert list(log.point(0)) == list(result.x_opt) == ["a/duty", "b/duty"]
+        for path, value in result.x_opt.items():
+            np.testing.assert_array_equal(log.point(-1)[path], value)
+        np.testing.assert_array_equal(log.constraint("margin")[-1],
+                                      result.constraint("margin").value)
+
+    def test_recording_leaves_the_optimum_bit_identical(self):
+        _, plain = solved_fleet()
+        recorded = fleet().compile().build(record=True).solve()
+        np.testing.assert_array_equal(recorded["a/duty"], plain["a/duty"])
+        assert recorded.f_opt == plain.f_opt and recorded.iterations == plain.iterations

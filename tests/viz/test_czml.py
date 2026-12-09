@@ -14,6 +14,7 @@ TestPositions   -- sampled, constant, cartographic and reference positions
 TestColours     -- rgba() and lerp_color()
 TestGraphics    -- point, label, path, model, cylinder, polyline
 TestWriter      -- dumps() checks, rounding, byte stability; write() endings
+TestTimeDynamic -- instant(), interval-valued booleans, links by reference, sampled numbers
 """
 
 import json
@@ -287,3 +288,74 @@ class TestWriter:
         assert b"\r" not in data
         assert data.endswith(b"\n")
         assert json.loads(data)[0]["id"] == "document"
+
+
+class TestTimeDynamic:
+    """Values that change in time: the access link's ``show`` and the sampled numbers."""
+
+    def test_instant_reads_what_iso_writes(self):
+        assert czml.instant("2026-12-08T00:00:00Z") == datetime(2026, 12, 8)
+        assert czml.instant("2026-12-08T00:00:00.25Z") == datetime(2026, 12, 8, 0, 0, 0, 250000)
+        assert czml.instant(T0) == T0
+        assert czml.instant(czml.iso(T0 + timedelta(seconds=1.5))) == T0 + timedelta(seconds=1.5)
+        with pytest.raises(ValueError, match="end in 'Z'"):
+            czml.instant("2026-12-08T00:00:00")
+        with pytest.raises(ValueError, match="not a UTC instant"):
+            czml.instant("tomorrowZ")
+
+    def test_boolean_intervals_partition_the_range(self):
+        pieces = czml.boolean_intervals(T0, [(10.0, 20.0), (40.0, 50.0)], 0.0, 60.0)
+        assert [p["boolean"] for p in pieces] == [False, True, False, True, False]
+        at = [czml.iso(T0 + timedelta(seconds=s)) for s in (0, 10, 20, 40, 50, 60)]
+        assert [p["interval"] for p in pieces] == [f"{a}/{b}" for a, b in zip(at, at[1:])]
+
+    def test_boolean_intervals_at_the_edges(self):
+        # A span that starts with the range or ends with it leaves no false piece outside it.
+        pieces = czml.boolean_intervals(T0, [(0.0, 5.0), (55.0, 60.0)], 0.0, 60.0)
+        assert [p["boolean"] for p in pieces] == [True, False, True]
+        # No span: one false piece, never an empty list (CesiumJS reads no value as shown).
+        assert [p["boolean"] for p in czml.boolean_intervals(T0, [], 0.0, 60.0)] == [False]
+        # Spans are clipped to the range, and an empty one is dropped.
+        pieces = czml.boolean_intervals(T0, [(-5.0, 5.0), (30.0, 30.0), (50.0, 90.0)], 0.0, 60.0)
+        assert [p["boolean"] for p in pieces] == [True, False, True]
+
+    def test_boolean_intervals_refuse_disorder(self):
+        with pytest.raises(ValueError, match="increasing and disjoint"):
+            czml.boolean_intervals(T0, [(10.0, 30.0), (20.0, 40.0)], 0.0, 60.0)
+        with pytest.raises(ValueError, match="empty"):
+            czml.boolean_intervals(T0, [], 5.0, 5.0)
+
+    def test_link_follows_two_entities(self):
+        show = czml.boolean_intervals(T0, [(10.0, 20.0)], 0.0, 60.0)
+        link = czml.link("sat/a", "sat/a:site", (0, 255, 0, 255), width=3, show=show)
+        assert link["positions"] == {"references": ["sat/a#position", "sat/a:site#position"]}
+        assert link["width"] == 3.0 and link["arcType"] == "NONE"
+        assert link["material"] == {"solidColor": {"color": {"rgba": [0, 255, 0, 255]}}}
+        assert link["show"] is show
+        assert czml.link("a", "b", (1, 2, 3))["show"] is True
+
+    def test_link_refuses_ids_a_reference_cannot_carry(self):
+        for bad in ("a#b", "a\\b", "", 3):
+            with pytest.raises(ValueError, match="entity id"):
+                czml.link(bad, "b", (1, 2, 3))
+
+    def test_sampled_number(self):
+        number = czml.sampled_number(T0, [0.0, 30.0, 60.0], np.array([1.0, 2.5, 4.0]))
+        assert number == {"epoch": czml.iso(T0), "number": [0.0, 1.0, 30.0, 2.5, 60.0, 4.0]}
+        with pytest.raises(ValueError, match="equal-length"):
+            czml.sampled_number(T0, [0.0, 1.0], [1.0])
+        with pytest.raises(ValueError, match="increase strictly"):
+            czml.sampled_number(T0, [0.0, 0.0], [1.0, 2.0])
+
+    def test_a_document_with_a_link_is_written(self):
+        show = czml.boolean_intervals(T0, [(10.0, 20.0)], 0.0, 60.0)
+        text = czml.dumps([
+            czml.document("link", T0, T0 + timedelta(seconds=60)),
+            czml.packet("a", position=czml.cartographic_position(0.0, 0.0, 0.0)),
+            czml.packet("b", position=czml.cartographic_position(1.0, 1.0, 0.0)),
+            czml.packet("a>b", polyline=czml.link("a", "b", (1, 2, 3), show=show),
+                        properties={"range_km": czml.sampled_number(T0, [0.0, 60.0], [1.0, 2.0])}),
+        ])
+        written = json.loads(text)[3]
+        assert [p["boolean"] for p in written["polyline"]["show"]] == [False, True, False]
+        assert written["properties"]["range_km"]["number"] == [0.0, 1.0, 60.0, 2.0]

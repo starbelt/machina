@@ -50,10 +50,11 @@ GENERIC_FACTORIES = (
 ASTRO_FACTORIES = (
     "cost.mean_beam_duty", "cost.smooth_coverage", "cost.smooth_in_cone",
     "geometry.elevation_angle", "geometry.ground_target_eci", "geometry.off_axis_angle",
-    "geometry.rn_min_separation", "transform.koe_to_mee", "transform.lagrange_coefficients",
-    "transform.mee_to_eci", "transform.mee_to_koe", "transform.propagate_universal",
-    "transform.roe_to_rtn", "transform.stumpff_cs", "transform.universal_kepler",
-    "util.gmst", "util.synodic_period")
+    "geometry.rn_min_separation", "geometry.site_ecef", "geometry.site_elevation",
+    "transform.eci_to_ecef", "transform.koe_to_mee", "transform.lagrange_coefficients",
+    "transform.mee_time_of_flight", "transform.mee_to_eci", "transform.mee_to_koe",
+    "transform.propagate_universal", "transform.roe_to_rtn", "transform.stumpff_cs",
+    "transform.universal_kepler", "util.gmst", "util.synodic_period")
 SWAPC_FACTORIES = ("cost.aggregate_goodput", "cost.loglogistic_goodput", "cost.sigmoid_goodput",
                    "util.battery_energy", "util.scene_compute_power", "util.solar_array_power",
                    "util.ttp_computation")
@@ -226,41 +227,42 @@ class TestImportingMachinaStudy:
 
 
 @functools.lru_cache(maxsize=1)
-def import_machina_viz_cesium() -> tuple:
-    """Sorted module names after ``import machina.viz.cesium`` in a fresh interpreter."""
-    out = run_python("import machina.viz.cesium, sys; print(sorted(sys.modules))")
+def import_machina_viz_czml() -> tuple:
+    """Sorted module names after ``import machina.viz.czml`` in a fresh interpreter."""
+    out = run_python("import machina.viz.czml, sys; print(sorted(sys.modules))")
     assert out.returncode == 0, (
-        f"`import machina.viz.cesium` failed in a fresh interpreter; fix "
-        f"src/machina/viz/cesium.py:\n{out.stderr}")
+        f"`import machina.viz.czml` failed in a fresh interpreter; fix "
+        f"src/machina/viz/czml.py:\n{out.stderr}")
     return tuple(ast.literal_eval(out.stdout.splitlines()[0]))
 
 
-class TestImportingMachinaVizCesium:
-    """``machina.viz.cesium`` and ``machina.viz.czml`` write text for a browser.
+class TestImportingMachinaVizCzml:
+    """``machina.viz.czml`` writes text for a browser.
 
-    They need no pack, no heavy dependency, and not the NetworkX graph view that
-    lives beside them (``machina.viz.graph``, the ``viz`` extra): a study that
+    It needs no pack, no heavy dependency, and not the NetworkX graph view that
+    lives beside it (``machina.viz.graph``, the ``viz`` extra): a study that
     exports a scene must not pay for networkx, and ``machina.viz`` itself imports
-    nothing so that each module is paid for only when it is asked for.
+    nothing so that each module is paid for only when it is asked for. The viewer
+    (``machina.viz.viewer``) is held to the same rule in ``tests/viz/test_viewer.py``.
     """
 
-    WRITER_MODULES = ("machina.viz", "machina.viz.czml", "machina.viz.cesium")
+    WRITER_MODULES = ("machina.viz", "machina.viz.czml")
 
     def test_the_writer_modules_are_loaded(self):
-        modules = import_machina_viz_cesium()
+        modules = import_machina_viz_czml()
         missing = [name for name in self.WRITER_MODULES if name not in modules]
-        assert not missing, f"`import machina.viz.cesium` did not load {missing}"
+        assert not missing, f"`import machina.viz.czml` did not load {missing}"
 
     def test_no_domain_pack_is_loaded(self):
-        modules = import_machina_viz_cesium()
+        modules = import_machina_viz_czml()
         leaked = [name for name in PACKS if name in modules]
         assert not leaked, (
-            f"`import machina.viz.cesium` loaded the pack(s) {leaked}. The writers name no "
-            f"domain; the scene is assembled by the script that owns the problem")
+            f"`import machina.viz.czml` loaded the pack(s) {leaked}. The writer names no "
+            f"domain; the scene is assembled by whoever owns the problem")
 
     def test_no_heavy_dependency_and_no_graph_view_is_loaded(self):
-        modules = import_machina_viz_cesium()
+        modules = import_machina_viz_czml()
         leaked = [name for name in HEAVY_DEPENDENCIES + ("machina.viz.graph",) if name in modules]
         assert not leaked, (
-            f"`import machina.viz.cesium` loaded {leaked}. src/machina/viz/__init__.py imports "
-            f"nothing, and czml.py / cesium.py import only the standard library")
+            f"`import machina.viz.czml` loaded {leaked}. src/machina/viz/__init__.py imports "
+            f"nothing, and czml.py imports only the standard library")
