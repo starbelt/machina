@@ -1,5 +1,5 @@
 """
-Phase 3 tests for machina.viz — NLP visualization tool.
+Phase 3 tests for machina.viz.graph — NLP visualization tool.
 
 Sections
 --------
@@ -15,7 +15,7 @@ TestFlyboyIntegration      — end-to-end wiring check using the flyby problem
 import casadi as ca
 import pytest
 
-# machina.viz imports networkx at module level; skip the file, not error, without the viz extra.
+# machina.viz.graph imports networkx at module level; skip the file, not error, without the viz extra.
 pytest.importorskip("networkx")
 matplotlib = pytest.importorskip("matplotlib")
 
@@ -24,7 +24,7 @@ matplotlib.use('Agg')  # non-interactive backend; must be set before pyplot impo
 import machina.swapc  # noqa: F401
 from machina.library import registry
 from machina.solver.backend import SolverBackend
-from machina.viz import build_nlp_graph, draw_nlp_graph
+from machina.viz.graph import build_nlp_graph, draw_nlp_graph
 
 pytestmark = [pytest.mark.requires_casadi, pytest.mark.requires_networkx]
 

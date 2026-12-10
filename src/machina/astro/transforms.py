@@ -10,8 +10,9 @@ transform.stumpff_cs          -- Stumpff functions C(ψ) and S(ψ)
 transform.lagrange_coefficients -- Lagrange f/g coefficients given universal anomaly χ
 transform.universal_kepler    -- Solve universal Kepler equation for χ (ca.rootfinder)
 transform.propagate_universal -- Two-body propagation: (r₀, v₀, Δt) → (r, v)
+transform.mee_time_of_flight -- Time from one true longitude to another, closed form
 
-Importing this module registers all seven; ``import machina.astro`` imports it.
+Importing this module registers all eight; ``import machina.astro`` imports it.
 
 Modified Equinoctial Elements (MEE)
 ------------------------------------
@@ -506,4 +507,88 @@ def make_propagate_universal(*, mu: float) -> FunctionDescriptor:
     return FunctionDescriptor(
         fn,
         description=f'Universal two-body propagation using μ={mu} km³/s²',
+    )
+
+
+# ---------------------------------------------------------------------------
+# transform.mee_time_of_flight
+# ---------------------------------------------------------------------------
+
+@register('transform.mee_time_of_flight')
+def make_mee_time_of_flight(*, mu: float) -> FunctionDescriptor:
+    """
+    Factory for the two-body time of flight between two true longitudes.
+
+    The time is a closed form of the elements: Kepler's equation is solved for
+    the time, which needs no root-find, so an NLP can sample an orbit in true
+    longitude and still know when each sample happens.
+
+    Args:
+        mu: Gravitational parameter [km³/s² for Earth: 398600.4418], baked in.
+
+    Returns a FunctionDescriptor wrapping a ca.Function with signature:
+        (mee(6,1), L(1,1)) → dt(1,1)
+
+    Inputs
+        mee : [p, f, g, h, k, L0]; L0 is the true longitude where the clock starts
+        L   : the true longitude where it stops [rad]. Unwrapped: L - L0 = 2π n
+              is n whole revolutions, and L < L0 gives a negative time.
+    Output
+        dt  : time from L0 to L [s] (when p is in km and μ in km³/s²)
+
+    Formulas
+    --------
+    With s = √(1 − f² − g²), β = 1/(1 + s) and w = 1 + f·cosL + g·sinL, the
+    eccentric longitude F at true longitude L solves a 2×2 linear system
+    whose determinant is s:
+
+        A = s²·cosL/w + f                 B = s²·sinL/w + g
+        cosF = ((1 − f²β)·A − f·g·β·B)/s  sinF = ((1 − g²β)·B − f·g·β·A)/s
+
+    F − L is the difference of an eccentric and a true anomaly, so it stays
+    inside (−π, π) and atan2 recovers it without a branch cut:
+
+        F = L + atan2(sinF·cosL − cosF·sinL, cosF·cosL + sinF·sinL)
+
+    Kepler's equation in these elements gives the mean longitude, and the
+    mean motion turns a difference of mean longitudes into a time:
+
+        λ(L) = F − f·sinF + g·cosF        n = √(μ/a³),  a = p/s²
+        dt   = (λ(L) − λ(L0))/n
+
+    Nothing here takes atan2(g, f), so the function is smooth at e = 0.
+    Closed orbits only: 1 − f² − g² is floored at TINY, which keeps the
+    square root defined for an iterate with e ≥ 1 but not meaningful there.
+    Bound f and g so that f² + g² < 1.
+    """
+    mee = ca.SX.sym('mee', 6)
+    L = ca.SX.sym('L')
+    p, f, g, L0 = mee[0], mee[1], mee[2], mee[5]
+
+    s2 = ca.fmax(1 - f ** 2 - g ** 2, TINY)   # 1 − e²
+    s = ca.sqrt(s2)
+    beta = 1 / (1 + s)
+
+    def mean_longitude(lon):
+        cos_l, sin_l = ca.cos(lon), ca.sin(lon)
+        w = 1 + f * cos_l + g * sin_l          # > 0 for a closed orbit
+        a_term = s2 * cos_l / w + f
+        b_term = s2 * sin_l / w + g
+        cos_f = ((1 - f ** 2 * beta) * a_term - f * g * beta * b_term) / s
+        sin_f = ((1 - g ** 2 * beta) * b_term - f * g * beta * a_term) / s
+        ecc_lon = lon + ca.atan2(sin_f * cos_l - cos_f * sin_l, cos_f * cos_l + sin_f * sin_l)
+        return ecc_lon - f * sin_f + g * cos_f
+
+    sma = p / s2
+    mean_motion = ca.sqrt(mu / sma ** 3)
+    dt = (mean_longitude(L) - mean_longitude(L0)) / mean_motion
+
+    fn = ca.Function(
+        'mee_time_of_flight',
+        [mee, L], [dt],
+        ['mee', 'L'], ['dt'],
+    )
+    return FunctionDescriptor(
+        fn,
+        description=f'Two-body time of flight from true longitude L0 to L using μ={mu} km³/s²',
     )

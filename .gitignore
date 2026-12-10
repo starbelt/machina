@@ -21,5 +21,13 @@ results/
 problems/
 icarus-dynamics-main/
 
+# Local environment (tokens, machine paths); .env.template documents the shape and stays tracked
+.env
+.env.*
+!.env.template
+
 # Local-only agent instructions (reference private notes)
 CLAUDE.md
+
+# Screen recordings are too large for GitHub; they ship in the submission archive
+docs/viewer/img/*.mp4

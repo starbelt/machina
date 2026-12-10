@@ -95,15 +95,18 @@ class TestRegistry:
 
 class TestRegistryCounts:
 
-    def test_geometry_domain_has_four_functions(self):
+    def test_geometry_domain_has_six_functions(self):
         """geometry domain: ground_target_eci and elevation_angle (Phase 3a),
-        rn_min_separation and off_axis_angle (Phase 4c)."""
+        rn_min_separation and off_axis_angle (Phase 4c), site_ecef and
+        site_elevation (the time-aware pair)."""
         geo_funcs = registry.list_by_domain('geometry')
         assert geo_funcs == [
             'geometry.elevation_angle',
             'geometry.ground_target_eci',
             'geometry.off_axis_angle',
             'geometry.rn_min_separation',
+            'geometry.site_ecef',
+            'geometry.site_elevation',
         ]
 
     def test_cost_domain_includes_smooth_coverage(self):

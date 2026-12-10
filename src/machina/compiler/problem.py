@@ -378,10 +378,17 @@ class Problem:
 
     # --- build and solve ------------------------------------------------------------------
 
-    def build(self, opts=None) -> "Problem":
-        """Assemble the NLP. Registration is locked from here on."""
+    def build(self, opts=None, *, record=False) -> "Problem":
+        """Assemble the NLP. Registration is locked from here on.
+
+        ``record=True`` keeps every point the solver visits: each result of
+        :meth:`solve` then carries ``result.iterates``, a
+        :class:`~machina.solver.IterateLog` whose ``point(k)`` is keyed by
+        quantity path like ``result.x_opt``. It needs a plugin that reports its
+        iterates (IPOPT does) and does not change the solve.
+        """
         self._require_compiled("build")
-        self._backend.build(opts, discrete_mode=self._discrete_mode)
+        self._backend.build(opts, discrete_mode=self._discrete_mode, record=record)
         return self
 
     def solve(self, *, values=None, warm_start=None, x0=None):

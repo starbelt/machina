@@ -7,6 +7,7 @@ import numpy as np
 
 from . import plugins
 from .errors import SolverError
+from .recorder import IterateRecorder
 from .records import (
     ConstraintRecord,
     CostRecord,
@@ -14,7 +15,7 @@ from .records import (
     ParameterRecord,
     VariableRecord,
 )
-from .result import SolutionResult
+from .result import IterateLog, SolutionResult
 
 _DISCRETE_MODES = ('native', 'relax')
 
@@ -260,8 +261,14 @@ class SolverBackend:
         self._eval_fn: ca.Function = None       # (x, p) -> (g, cost terms), built lazily
         self._nlp: dict = None
         self._build_opts: dict = {}
-        self._extra_opts: dict = {}     # options the backend adds itself ('discrete')
+        # Options the backend adds itself: 'discrete', 'iteration_callback'.
+        self._extra_opts: dict = {}
         self._discrete_mode: str = 'native'
+        self._record: bool = False
+        # The iteration callback of build(record=True). Held here because CasADi does
+        # not keep the Python object alive; shared by the cold and the warm solver.
+        self._recorder: IterateRecorder = None
+        self._tolerance: float = None     # the plugin tolerance of the built solver
         self._relaxed: tuple[str, ...] = ()
         self._scaled: bool = False
         self._built:  bool = False
@@ -567,7 +574,8 @@ class SolverBackend:
     # Build
     # -------------------------------------------------------------------------
 
-    def build(self, opts: dict = None, *, discrete_mode: str = 'native') -> ca.Function:
+    def build(self, opts: dict = None, *, discrete_mode: str = 'native',
+              record: bool = False) -> ca.Function:
         """
         Assemble the NLP and create the ``nlpsol`` solver object.
 
@@ -590,6 +598,14 @@ class SolverBackend:
                            ``SolverError``. ``'relax'`` solves them as
                            continuous and lists their names in
                            ``result.relaxed_discrete``.
+            record:        Keep every point the solver visits. Each result
+                           then carries ``result.iterates`` (an
+                           ``IterateLog``, physical units). It is a build
+                           option because ``nlpsol`` takes its iteration
+                           callback at construction; it does not change the
+                           solve. Only plugins that call the callback can
+                           record (IPOPT, sqpmethod); any other raises
+                           ``SolverError``.
 
         Returns:
             The ``ca.nlpsol`` Function object.
@@ -604,8 +620,9 @@ class SolverBackend:
         Note on ``expand``:
             Setting ``expand=True`` (via opts) converts the MX graph to SX at
             build time for faster evaluation. It is incompatible with
-            ``ca.Callback`` objects. Omitted from the defaults so that
-            iteration callbacks remain usable.
+            ``ca.Callback`` objects inside the NLP graph, so it is omitted
+            from the defaults. ``record=True`` is not affected: its callback
+            sits outside the graph, and the two work together.
         """
         if self._built:
             raise RuntimeError(
@@ -623,18 +640,20 @@ class SolverBackend:
                 stacklevel=2,
             )
         self._build_opts = dict(opts) if opts else {}
-        self._construct(discrete_mode)
+        self._construct(discrete_mode, bool(record))
         self._built = True
         return self._solver
 
     def rebuild(self, opts: dict = None, *, solver: str = None,
-                solver_opts: dict = None, discrete_mode: str = None) -> ca.Function:
+                solver_opts: dict = None, discrete_mode: str = None,
+                record: bool = None) -> ca.Function:
         """
         Create a fresh ``nlpsol`` object from the same registered problem.
 
         Use it to switch plugin (``solver='bonmin'`` after a relaxed IPOPT
-        solve), change options (``opts={'expand': True}``) or change
-        ``discrete_mode`` without re-running whatever registered the problem.
+        solve), change options (``opts={'expand': True}``), change
+        ``discrete_mode`` or turn the iterate recording on or off
+        (``record=True``) without re-running whatever registered the problem.
         Arguments left as ``None`` keep their previous value. When the plugin
         changes, stored options carrying the old plugin's prefix are dropped
         because they cannot apply.
@@ -650,7 +669,8 @@ class SolverBackend:
             self.solver_opts = dict(solver_opts)
         if opts is not None:
             self._build_opts = dict(opts)
-        self._construct(self._discrete_mode if discrete_mode is None else discrete_mode)
+        self._construct(self._discrete_mode if discrete_mode is None else discrete_mode,
+                        self._record if record is None else bool(record))
         self._solved = False
         return self._solver
 
@@ -669,7 +689,7 @@ class SolverBackend:
         parts = [getattr(e, attr) for e in entries]
         return np.concatenate(parts).astype(dtype) if parts else np.zeros(0, dtype=dtype)
 
-    def _construct(self, discrete_mode: str) -> None:
+    def _construct(self, discrete_mode: str, record: bool = False) -> None:
         if discrete_mode not in _DISCRETE_MODES:
             raise ValueError(
                 f"discrete_mode must be one of {_DISCRETE_MODES}, got {discrete_mode!r}."
@@ -724,6 +744,19 @@ class SolverBackend:
             else:
                 extra['discrete'] = [bool(b) for b in flags]
 
+        recorder = None
+        if record:
+            if not spec.iteration_callback:
+                raise SolverError(
+                    f"build(record=True) cannot record the iterates of the "
+                    f"'{spec.name}' plugin: it does not call nlpsol's iteration "
+                    f"callback, so the log would stay empty. Use "
+                    f"SolverBackend(solver='ipopt') (or rebuild(solver='ipopt')), "
+                    f"or build with record=False."
+                )
+            recorder = IterateRecorder(self._n_x, self._n_g, self._n_p)
+            extra['iteration_callback'] = recorder
+
         merged = plugins.merge_options(
             spec, verbose=self.verbose,
             solver_opts=self.solver_opts, build_opts=self._build_opts,
@@ -736,6 +769,10 @@ class SolverBackend:
         self._nlp = nlp
         self._extra_opts = extra
         self._discrete_mode = discrete_mode
+        self._record = record
+        self._recorder = recorder
+        tolerance = merged.get(spec.tolerance_option) if spec.tolerance_option else None
+        self._tolerance = None if tolerance is None else float(tolerance)
 
     def _get_warm_solver(self) -> ca.Function:
         """The nlpsol object used when duals are supplied; built on first use."""
@@ -941,6 +978,8 @@ class SolverBackend:
             kwargs['lam_x0'] = lam_x_start * sx
             kwargs['lam_g0'] = lam_g_start * sg
         solver = self._get_warm_solver() if use_duals else self._solver
+        if self._recorder is not None:
+            self._recorder.reset()
 
         t0 = time.perf_counter()
         sol = solver(**kwargs)
@@ -980,6 +1019,10 @@ class SolverBackend:
         x_opt = {name: _natural(x_flat[v.start:v.stop], v.shape)
                  for name, v in self._vars.items()}
 
+        iterates = None
+        if self._recorder is not None:
+            iterates = self._iterate_log(sx, sg, solver_stats)
+
         iterations = solver_stats.get('iter_count')
         return SolutionResult(
             success=bool(solver_stats.get('success', False)),
@@ -1005,6 +1048,51 @@ class SolverBackend:
             x_layout=self._layout(self._vars),
             p_layout=self._layout(self._params),
             g_layout=self._layout(self._cons),
+            iterates=iterates,
+        )
+
+    def _iterate_log(self, sx: np.ndarray, sg: np.ndarray, solver_stats: dict) -> IterateLog:
+        """What the recorder collected during the solve that just ran, in physical units."""
+        recorder = self._recorder
+        if recorder.error is not None:
+            raise SolverError(
+                f"The iterate recorder of build(record=True) failed after "
+                f"{len(recorder.rows)} iterate(s): {type(recorder.error).__name__}: "
+                f"{recorder.error}. The solve itself ran on and ended with status "
+                f"'{solver_stats.get('return_status', '')}', but its log is incomplete, "
+                f"so no result is returned. rebuild(record=False) solves without recording."
+            ) from recorder.error
+        n = len(recorder.rows)
+
+        def stack(position: int, width: int) -> np.ndarray:
+            return np.array([row[position] for row in recorder.rows],
+                            dtype=float).reshape(n, width)
+
+        # The solver worked on x / sx and g / sg; the same conversions as for the
+        # solution in solve(), so that the last row equals the result exactly.
+        x = stack(0, self._n_x) * sx
+        f = stack(1, 1)[:, 0]
+        g = stack(2, self._n_g) * sg
+        lam_x = stack(3, self._n_x) / sx
+        lam_g = stack(4, self._n_g) / sg
+
+        # IPOPT keeps its own per-iteration numbers in stats()['iterations'], one per
+        # callback call. Other plugins have none.
+        trace = solver_stats.get('iterations')
+
+        def series(key: str):
+            values = trace.get(key) if isinstance(trace, dict) else None
+            if values is None or len(values) != n:
+                return None
+            return np.asarray(values, dtype=float)
+
+        return IterateLog(
+            x=x, f=f, g=g, lam_x=lam_x, lam_g=lam_g,
+            x_layout=self._layout(self._vars),
+            g_layout=self._layout(self._cons),
+            inf_pr=series('inf_pr'), inf_du=series('inf_du'), mu=series('mu'),
+            tolerance=self._tolerance,
+            plugin=self.solver_name,
         )
 
     def _evaluate(self, x_flat: np.ndarray, p_flat: np.ndarray) -> tuple[np.ndarray, dict]:
@@ -1147,6 +1235,11 @@ class SolverBackend:
     def is_scaled(self) -> bool:
         """True when the built NLP works on scaled variables or constraints."""
         return self._scaled
+
+    @property
+    def records_iterates(self) -> bool:
+        """True when the backend was built with ``record=True``: results carry ``iterates``."""
+        return self._recorder is not None
 
     @property
     def has_warm_solver(self) -> bool:

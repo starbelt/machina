@@ -1,0 +1,106 @@
+name: pages
+
+# Builds the machina viewer and publishes it at https://starbelt.github.io/machina/.
+#
+# The site is the bundle of examples/coverage_viewer.py: the runner solves the DC coverage
+# problem (recording the solver's iterates) and machina.viz.viewer writes the page, the
+# problem, and one design per iterate. A solve that fails stops the build, and the site that
+# is already published stays up.
+#
+# Repository setup this workflow needs (Settings):
+#   * Pages > Source: "GitHub Actions".
+#   * Environments > github-pages > Deployment branches: every branch listed under `push` below.
+#   * Secrets and variables > Actions > Repository secrets: CESIUM_ION_TOKEN, a read-only Cesium
+#     ion token whose allowed URL is https://starbelt.github.io. The site is public, so this token
+#     is public by design: it is written into config.js. Never use a development token here.
+#   * A release tagged `viewer-assets` holding the glTF models (*.glb); binaries stay out of git.
+#
+# `workflow_dispatch` only works once this file is on the default branch, so the feature branch
+# deploys on push. Never add `pull_request`: a fork must not publish the site.
+on:
+  push:
+    branches: [main, viz-cesium-prototype]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push waits for the running one instead of cancelling it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the public Cesium ion token
+        env:
+          CESIUM_ION_TOKEN: ${{ secrets.CESIUM_ION_TOKEN }}
+        run: |
+          if [ -z "$CESIUM_ION_TOKEN" ]; then
+            echo "::error title=CESIUM_ION_TOKEN is empty::Add the repository secret CESIUM_ION_TOKEN (Settings > Secrets and variables > Actions > Repository secrets): a read-only Cesium ion token restricted to https://starbelt.github.io. An environment secret is not visible to this job."
+            exit 1
+          fi
+      - uses: actions/configure-pages@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e .
+      - name: Download the glTF models from the viewer-assets release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/models
+          if gh release download viewer-assets --repo "$GITHUB_REPOSITORY" --dir build/models --pattern '*.glb'; then
+            ls -l build/models
+          else
+            echo "::warning title=Models missing::The release 'viewer-assets' has no .glb assets, so the scene is drawn with points. Create the release and attach the model files."
+          fi
+      - name: Build the site
+        env:
+          CESIUM_ION_TOKEN: ${{ secrets.CESIUM_ION_TOKEN }}
+          MPLBACKEND: Agg
+        run: python examples/coverage_viewer.py --outdir build/site --models build/models
+      - name: Check the site is complete
+        run: |
+          for f in index.html app.js config.js manifest.json problem.json iterates.json; do
+            test -s "build/site/$f" || { echo "::error title=Site incomplete::build/site/$f is missing or empty"; exit 1; }
+          done
+          # Every design and model the manifest names: the page fetches them one at a time,
+          # so a missing one would only show when a reader reaches it.
+          python - <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          site = pathlib.Path("build/site")
+          manifest = json.loads((site / "manifest.json").read_text(encoding="utf-8"))
+          files = [name for design in manifest["designs"]
+                   for name in (design["data"], design["czml"]) if name]
+          files += list(manifest["models"].values())
+          missing = [name for name in files
+                     if not (site / name).is_file() or (site / name).stat().st_size == 0]
+          if missing:
+              print(f"::error title=Site incomplete::manifest.json names files that are "
+                    f"missing or empty: {missing}")
+              sys.exit(1)
+          print(f"{len(manifest['designs'])} designs, {len(files)} files, all present")
+          PY
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

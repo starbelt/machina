@@ -31,7 +31,7 @@ import matplotlib.pyplot as plt
 
 from machina.library import registry
 from machina.solver.backend import SolverBackend
-from machina.viz import build_nlp_graph, draw_nlp_graph
+from machina.viz.graph import build_nlp_graph, draw_nlp_graph
 
 # ---------------------------------------------------------------------------
 # 1. Look up and configure the function

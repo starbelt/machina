@@ -1,0 +1,172 @@
+/* machina viewer: boxes over a full-window globe.
+   The look is the one of a CesiumJS Sandcastle page: translucent black boxes, white sans-serif
+   text, plain tables. Buttons carry the numbers of CesiumJS's own .cesium-button
+   (Widgets/widgets.css, 1.133), so the page's controls match the widgets beside them. */
+:root {
+  --ink: #ffffff;
+  --dim: #d7d2cb;
+  --box: rgba(0, 0, 0, 0.6);
+  --rule: #444444;        /* the border of a CesiumJS widget */
+  /* What is on the globe, in the colour it has there (machina.viz.viewer._COLORS). */
+  --accent: #00ffff;      /* the solution: Cesium.Color.CYAN */
+  --initial: #ffa500;     /* the initial guess: Cesium.Color.ORANGE */
+  --iterate: #bea0ff;     /* an iterate of the solve */
+  --site: #ffff00;        /* the site and its mask: Cesium.Color.YELLOW */
+  --good: #00ff00;        /* in view, like the access line: Cesium.Color.LIME */
+  --bad: #ff6666;
+}
+
+html, body, #globe { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+body { background: #000000; color: var(--ink); font: 12px/1.35 sans-serif; }
+/* The browser's own dark controls: scrollbars, the checkbox and the slider are not restyled. */
+#ui { color-scheme: dark; }
+
+/* a box over the globe */
+.glass { background: var(--box); border-radius: 6px; }
+
+/* --- layout: a column over the globe; clicks fall through wherever there is no panel ----- */
+#ui {
+  position: absolute; inset: 8px 8px 34px 8px; z-index: 2;   /* 34px: CesiumJS's timeline */
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+#stage { position: relative; flex: 1 1 0; min-height: 0; pointer-events: none; }
+#bar, #stage > * { pointer-events: auto; }
+
+/* --- top bar --------------------------------------------------------------------------- */
+#bar { display: flex; align-items: center; gap: 4px 14px; padding: 6px 10px; flex-wrap: wrap; }
+#title { flex: 1 1 200px; min-width: 0; font-size: 14px; font-weight: bold; margin: 0; }
+.headline { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.headline .number { font-size: 14px; font-weight: bold; font-variant-numeric: tabular-nums; }
+.headline .from { color: var(--initial); }
+.headline .to { color: var(--accent); }
+.headline .iterate { color: var(--iterate); }
+.headline .gain { color: var(--dim); }
+
+/* --- buttons: the numbers of .cesium-button ---------------------------------------------- */
+.segmented { display: flex; flex-wrap: wrap; gap: 4px; }
+.segmented button, .panel button.action {
+  font: 12px sans-serif; color: #edffff; background: #303336; border: 1px solid #444444;
+  border-radius: 4px; padding: 4px 10px; margin: 0; cursor: pointer;
+}
+.segmented button:hover, .panel button.action:hover {
+  color: #ffffff; background: #4488bb; border-color: #aaeeff; box-shadow: 0 0 8px #ffffff;
+}
+.segmented button:active, .panel button.action:active {
+  color: #000000; background: #aaddff; border-color: #ffffff; box-shadow: 0 0 8px #ffffff;
+}
+.segmented button:focus-visible, .panel button.action:focus-visible {
+  border-color: #eeaa44; outline: none;
+}
+/* the design or camera mode in use: the hover colours, held, without the glow */
+.segmented button[aria-pressed="true"], .segmented button[aria-selected="true"] {
+  color: #ffffff; background: #4488bb; border-color: #aaeeff;
+}
+.segmented button:disabled, .panel button.action:disabled {
+  color: #646464; background: #303336; border-color: #444444; box-shadow: none; cursor: default;
+}
+/* an action among mode buttons (camera.js: Next pass) stands a little apart */
+.segmented button.step { margin-left: 8px; }
+
+/* --- panels ---------------------------------------------------------------------------- */
+.panel { position: absolute; top: 0; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+/* the left panel's max-height clears the animation dial */
+.panel.left { left: 0; width: 340px; max-height: calc(100% - 96px); }
+.panel.right { right: 0; width: 400px; }
+.panel.bottom { top: auto; bottom: 0; left: 348px; right: 408px; max-height: 214px; }
+.panel[hidden] { display: none; }
+.panel-title {
+  all: unset; cursor: pointer; padding: 5px 10px; font-weight: bold; font-size: 13px;
+  border-bottom: 1px solid var(--rule); display: flex; justify-content: space-between;
+}
+.panel-title:focus-visible { outline: 1px solid #eeaa44; outline-offset: -1px; }
+.panel-title::after { content: "\2212"; color: var(--dim); }
+.panel-title[aria-expanded="false"] { border-bottom: none; }
+.panel-title[aria-expanded="false"]::after { content: "+"; }
+.panel-title[aria-expanded="false"] + .panel-body { display: none; }
+/* which design is on screen, beside a panel's name (panel-iterates.js) */
+.panel-title .chip { margin: 0 auto 0 10px; font-weight: normal; font-size: 12px; color: var(--dim); }
+.panel-title .chip i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; }
+.panel-body { padding: 6px 10px 8px; overflow-y: auto; }
+.panel h2 { font-size: 12px; font-weight: bold; margin: 8px 0 3px; }
+.panel h2:first-child { margin-top: 0; }
+.panel p { margin: 3px 0; }
+.panel .formula { font: 14px/1.3 "Times New Roman", Times, serif; white-space: pre-line; margin: 5px 0; }
+.panel .note { color: var(--dim); }
+.panel summary { cursor: pointer; margin-top: 6px; }
+
+table.grid { border-collapse: collapse; width: 100%; }
+table.grid th { text-align: left; font-weight: bold; padding: 1px 8px 1px 0; }
+table.grid td { padding: 1px 8px 1px 0; vertical-align: top; font-variant-numeric: tabular-nums; }
+table.grid td.num, table.grid th.num { text-align: right; }
+table.grid tr.active td { color: var(--site); }
+table.grid tr[title] { cursor: help; }
+/* the state of a row, in words: "(active)", "(on bound)" */
+.tag { margin-left: 4px; font-size: 11px; color: var(--dim); }
+.tag::before { content: "("; }
+.tag::after { content: ")"; }
+.tag.on { color: var(--site); }
+.tag.bad { color: var(--bad); }
+
+/* a line showing where a value sits between its bounds */
+.range { position: relative; height: 2px; background: #888888; margin: 3px 0 2px; }
+.range i { position: absolute; top: -3px; width: 2px; height: 8px; background: var(--accent); }
+.range i.initial { background: var(--initial); }
+
+/* --- charts (chart.js) ----------------------------------------------------------------- */
+svg.chart { display: block; width: 100%; height: auto; user-select: none; }
+svg.chart text { fill: var(--dim); font-size: 10px; }
+svg.chart .axis { stroke: #888888; stroke-width: 1; }
+svg.chart .gridline { stroke: rgba(255, 255, 255, 0.12); stroke-width: 1; }
+svg.chart .cursor { stroke: #ffffff; stroke-width: 1; }
+svg.chart .hit { fill: transparent; cursor: crosshair; }
+
+.windows { max-height: 150px; overflow-y: auto; margin-top: 4px; }
+.windows tr { cursor: pointer; }
+.windows tr:hover td { background: rgba(255, 255, 255, 0.15); }
+.windows tr.now td { color: var(--good); }
+/* name and value pairs, one to a line: the name on the left, the value on the right */
+.readout { margin: 2px 0 4px; }
+.readout div { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: 12px; padding: 1px 0; }
+.readout b { font-weight: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.readout span::first-letter { text-transform: uppercase; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--dim); margin: 4px 0; }
+.legend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; }
+.legend i.line { width: 14px; height: 0; background: none; vertical-align: 3px; }
+
+/* --- the iterates panel (panel-iterates.js) -------------------------------------------- */
+.iterate-controls { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.iterate-controls button.play { min-width: 52px; }
+.iterate-controls input[type="range"] { flex: 1 1 120px; min-width: 80px; }
+.iterate-controls .now { min-width: 226px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.iterate-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.iterate-charts.single { grid-template-columns: minmax(0, 1fr); }
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.chart-head h2, .chart-head .legend { margin: 0; white-space: nowrap; flex-wrap: nowrap; }
+/* While the iterates panel is open, a status line sits above it and not on it. */
+body:has(#panel-iterates:not([hidden]) > .panel-title[aria-expanded="true"]) #status { bottom: 258px; }
+
+/* --- status and errors ----------------------------------------------------------------- */
+#status { position: absolute; left: 50%; transform: translateX(-50%); bottom: 44px; z-index: 4; padding: 4px 10px; color: var(--site); }
+#errors { position: absolute; left: 50%; transform: translateX(-50%); top: 0; z-index: 10;
+  width: min(560px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 6px; }
+#errors:empty { display: none; }
+.error-card { background: rgba(0, 0, 0, 0.85); border: 1px solid var(--bad); border-radius: 6px; padding: 8px 10px; }
+.error-card.warning { border-color: var(--site); }
+.error-card h3 { margin: 0 0 2px; font-size: 13px; color: var(--bad); }
+.error-card.warning h3 { color: var(--site); }
+.error-card p { margin: 2px 0; }
+.error-card code { font-size: 11px; color: var(--dim); word-break: break-all; }
+.error-card button { all: unset; float: right; cursor: pointer; color: var(--dim); padding: 0 4px; }
+
+#credit { position: absolute; right: 12px; bottom: 34px; z-index: 1; color: var(--dim); font-size: 11px; pointer-events: none; }
+
+@media (max-width: 900px) {
+  .panel.left, .panel.right { width: calc(50% - 4px); }
+}
+/* Too narrow for three panels side by side: the iterates panel takes the full width beside
+   the animation dial, and the other two end above it. */
+@media (max-width: 1240px) {
+  .panel.bottom { left: 176px; right: 0; }
+  #stage:has(#panel-iterates:not([hidden])) .panel.left,
+  #stage:has(#panel-iterates:not([hidden])) .panel.right { max-height: calc(100% - 222px); }
+}

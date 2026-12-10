@@ -675,6 +675,20 @@ class TestResults:
         assert sweep(fleet(), {"limit": [150.0]}).results is None
 
 
+class TestRecordedSweeps:
+
+    def test_rows_of_a_recording_problem_keep_their_iterates(self):
+        """The recorder is a build option, so a sweep needs no argument of its own."""
+        problem = Problem([Scope("a", [Payload()]), Scope("b", [Payload()]), FleetBudget()],
+                          registry=fleet_registry(), verbose=False)
+        problem.compile().build(record=True)
+        table = sweep(problem, {"limit": [100.0, 150.0]}, collect=["a/duty"], keep_results=True)
+        for result, duty in zip(table.results, column(table, "a/duty")):
+            assert len(result.iterates) == result.iterations + 1
+            np.testing.assert_allclose(result.iterates.point(-1)["a/duty"], [duty], rtol=0.0)
+        assert table.rows[1]["warm_started"]          # the warm solver records as well
+
+
 class TestARealisticModel:
 
     R_EARTH = 6378.137

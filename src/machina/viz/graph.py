@@ -1,6 +1,6 @@
 """
-machina/viz.py
---------------
+machina/viz/graph.py
+-------------------
 Standalone debugging utility: inspect the wiring of a SolverBackend as a
 directed graph.
 
@@ -14,7 +14,7 @@ the NLP formulation in any way.
 
 Usage
 -----
-    from machina.viz import build_nlp_graph, draw_nlp_graph
+    from machina.viz.graph import build_nlp_graph, draw_nlp_graph
     import matplotlib.pyplot as plt
 
     G = build_nlp_graph(solver)

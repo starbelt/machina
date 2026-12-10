@@ -1,8 +1,9 @@
 """
 Orbital frames and signals.
 
-Declares the ``eci``, ``ecef`` and ``lvlh`` frames and the one signal a
-coverage study puts on the wire. Orbital elements themselves are *not*
+Declares the ``eci``, ``ecef`` and ``lvlh`` frames and the signals a coverage
+study puts on the wire: the coverage figure and the problem's epoch (the time
+standard is :mod:`machina.astro.time`). Orbital elements themselves are *not*
 signals: they are quantities owned by the component that flies them, and the
 derived ``sma``/``ecc``/``inc``/``period`` are display-only (Decision Log
 #33), computed from a solution rather than wired into anything.
@@ -23,6 +24,7 @@ FRAMES = ("eci", "ecef", "lvlh")
 
 SIGNALS = (
     "coverage_total",
+    "epoch",
 )
 
 
@@ -43,6 +45,13 @@ def declare_into(registry: SignalRegistry) -> None:
     registry.declare("coverage_total", 1, "1", frame="none", aggregation=Aggregation.UNIQUE,
                      doc="Mean smooth coverage of the ground target over the sampled orbit, "
                          "in [0, 1]")
+
+    # UNIQUE: a problem has one t = 0. UNIQUE is checked per scoped path, so the rule that
+    # there is exactly one, at the root, is Epoch.check_wiring's.
+    registry.declare("epoch", 1, "s", frame="none", aggregation=Aggregation.UNIQUE,
+                     doc="machina time of the problem's t = 0: UTC seconds since J2000 noon "
+                         "(machina.astro.time). Produced by the root component "
+                         "machina.astro.Epoch")
 
 
 declare_into(DEFAULT)

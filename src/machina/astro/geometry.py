@@ -5,11 +5,16 @@ Registered functions
 --------------------
 geometry.ground_target_eci  -- Geodetic lat/lon -> ECI position (spherical Earth)
 geometry.elevation_angle    -- Elevation angle of satellite above ground target horizon
+geometry.site_ecef          -- Geodetic lat/lon/alt -> Earth-fixed position and local vertical
+geometry.site_elevation     -- Elevation angle of a satellite above a site's horizon, Earth-fixed
 
-Both functions use the spherical Earth approximation and snapshot geometry
-(Earth rotation is not modelled).  The target is treated as stationary in ECI.
+The first two use the spherical Earth approximation and snapshot geometry
+(Earth rotation is not modelled): the target is treated as stationary in ECI.
+The ``site_*`` pair is the time-aware form: the site sits on the reference
+ellipsoid in the Earth-fixed frame, its vertical is the ellipsoid normal, and
+the satellite is brought to that frame with ``transform.eci_to_ecef``.
 
-Importing this module registers both; ``import machina.astro`` imports it.
+Importing this module registers all four; ``import machina.astro`` imports it.
 """
 
 import casadi as ca
@@ -142,4 +147,133 @@ def make_elevation_angle() -> FunctionDescriptor:
     return FunctionDescriptor(
         fn,
         description='Elevation angle [rad] of satellite above ground target horizon',
+    )
+
+
+# ---------------------------------------------------------------------------
+# geometry.site_ecef
+# ---------------------------------------------------------------------------
+
+@register('geometry.site_ecef')
+def make_site_ecef(*, R_equator: float, flattening: float) -> FunctionDescriptor:
+    """
+    Factory for geodetic lat/lon/alt -> Earth-fixed position and local vertical.
+
+    Factory parameters
+    ------------------
+    R_equator : float
+        Equatorial radius of the reference ellipsoid [km]. WGS-84: 6378.137.
+    flattening : float
+        Flattening of the reference ellipsoid. WGS-84: 1/298.257223563.
+        Zero gives a sphere, on which the vertical is the radial direction.
+
+    Function interface
+    ------------------
+    Inputs
+        lat : (1,1)  -- geodetic latitude  [rad]
+        lon : (1,1)  -- longitude, east positive [rad]
+        alt : (1,1)  -- height above the ellipsoid [km]
+    Outputs
+        r_site : (3,1)  -- position in the ecef frame [km]
+        up     : (3,1)  -- unit normal of the ellipsoid at the site (the local vertical)
+
+    Math
+    ----
+        e2     = flattening * (2 - flattening)
+        N      = R_equator / sqrt(1 - e2 sin(lat)^2)      (prime vertical radius)
+        up     = [cos(lat) cos(lon), cos(lat) sin(lon), sin(lat)]
+        r_site = [(N + alt) cos(lat) cos(lon), (N + alt) cos(lat) sin(lon),
+                  (N (1 - e2) + alt) sin(lat)]
+
+    ``1 - e2 sin(lat)^2 >= (1 - flattening)^2 > 0``, so the square root needs no guard.
+    """
+    if not 0.0 <= flattening < 1.0:
+        raise ValueError(
+            f"geometry.site_ecef: flattening = {flattening} must be in [0, 1); "
+            f"WGS-84 is 1/298.257223563")
+    lat = ca.SX.sym('lat')
+    lon = ca.SX.sym('lon')
+    alt = ca.SX.sym('alt')
+
+    e2 = flattening * (2.0 - flattening)
+    prime_vertical = R_equator / ca.sqrt(1.0 - e2 * ca.sin(lat) ** 2)
+    up = ca.vertcat(
+        ca.cos(lat) * ca.cos(lon),
+        ca.cos(lat) * ca.sin(lon),
+        ca.sin(lat),
+    )
+    r_site = ca.vertcat(
+        (prime_vertical + alt) * up[0],
+        (prime_vertical + alt) * up[1],
+        (prime_vertical * (1.0 - e2) + alt) * up[2],
+    )
+
+    fn = ca.Function(
+        'site_ecef',
+        [lat, lon, alt], [r_site, up],
+        ['lat', 'lon', 'alt'], ['r_site', 'up'],
+    )
+    return FunctionDescriptor(
+        fn,
+        description=(
+            f'Geodetic lat/lon [rad], alt [km] -> ECEF position [km] and local vertical '
+            f'(R_equator={R_equator} km, flattening={flattening})'
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# geometry.site_elevation
+# ---------------------------------------------------------------------------
+
+# asin has an infinite slope at +-1. The sine of the elevation is clamped this far inside, so
+# a satellite exactly at the zenith gives a finite gradient (zero through the clamp) instead
+# of NaN. The clamp moves the elevation by 1.4e-6 rad at the zenith and by nothing elsewhere.
+_SIN_MARGIN = 1e-12
+
+
+@register('geometry.site_elevation')
+def make_site_elevation() -> FunctionDescriptor:
+    """
+    Factory for the elevation of a satellite above a site's local horizon.
+
+    All three inputs are in one frame (the Earth-fixed frame in the astro
+    pack: ``geometry.site_ecef`` gives the site and its vertical, and
+    ``transform.eci_to_ecef`` brings the satellite there).
+
+    Function interface
+    ------------------
+    Inputs
+        r_sat  : (3,1)  -- satellite position [km]
+        r_site : (3,1)  -- site position [km]
+        up     : (3,1)  -- unit local vertical at the site
+    Output
+        elevation : (1,1)  -- elevation angle [rad] in [-pi/2, pi/2]; positive is
+                              above the horizon
+
+    Math
+    ----
+        rho       = r_sat - r_site
+        elevation = arcsin(clamp(rho . up / ||rho||))
+
+    ``||rho||`` is guarded with TINY inside the square root, so a satellite
+    at the site itself gives zero instead of NaN.
+    """
+    r_sat = ca.SX.sym('r_sat', 3)
+    r_site = ca.SX.sym('r_site', 3)
+    up = ca.SX.sym('up', 3)
+
+    rho = r_sat - r_site
+    rho_norm = ca.sqrt(ca.fmax(ca.dot(rho, rho), TINY))
+    sin_elevation = ca.dot(rho, up) / rho_norm
+    elevation = ca.asin(ca.fmin(ca.fmax(sin_elevation, -1.0 + _SIN_MARGIN), 1.0 - _SIN_MARGIN))
+
+    fn = ca.Function(
+        'site_elevation',
+        [r_sat, r_site, up], [elevation],
+        ['r_sat', 'r_site', 'up'], ['elevation'],
+    )
+    return FunctionDescriptor(
+        fn,
+        description='Elevation angle [rad] of a satellite above a site, from the local vertical',
     )

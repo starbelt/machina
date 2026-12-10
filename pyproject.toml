@@ -36,6 +36,9 @@ Repository = "https://github.com/starbelt/machina"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"machina.viz" = ["viewer_page/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
