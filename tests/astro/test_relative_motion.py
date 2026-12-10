@@ -1,7 +1,7 @@
 """
 Tests for the formation relative-motion factories in ``machina.astro.relative``:
-``transform.roe_to_rtn``, ``geometry.rn_min_separation``, ``util.synodic_period``
-and the plain ring helpers.
+``transform.roe_to_rtn``, ``geometry.rn_min_separation``, ``util.synodic_period``,
+``transform.formation_to_rtn`` and the plain ring helpers.
 
 Test classes
 ------------
@@ -9,6 +9,7 @@ TestRoeToRtn                  -- closed form, shapes, linearity
 TestRoeToRtnAgainstTwoBody    -- linear map vs exact two-body positions through
                                  transform.mee_to_eci: O(a |delta|^2) residual
 TestRnMinSeparation           -- parallel / perpendicular limits, brute force, gradients
+TestFormationToRtn            -- closed form, agreement with roe_to_rtn, gradients
 TestSynodicPeriod             -- exact formula, small-dr approximation, equal radii
 TestRingHelpers               -- ring_pass_interval, ring_size_for_interval
 
@@ -400,3 +401,74 @@ class TestRingHelpers:
             ring_pass_interval(T_syn, 4)
         with pytest.raises(ValueError, match="ring_size_for_interval: .*radii are equal"):
             ring_size_for_interval(T_syn, 600.0)
+
+
+# ===========================================================================
+# transform.formation_to_rtn
+# ===========================================================================
+
+class TestFormationToRtn:
+
+    SHAPE = (11.0, 13.0, 0.3, -5.0)    # rho_e, rho_i, psi, rho_lam [km, km, rad, km]
+
+    @staticmethod
+    def _positions(n, shape, x, spacing):
+        fn = registry.get('transform.formation_to_rtn')(n=n).function
+        return np.array(fn(*shape, x, spacing))
+
+    def test_descriptor_shapes(self):
+        fd = registry.get('transform.formation_to_rtn')(n=3)
+        assert fd.name == 'formation_to_rtn'
+        assert fd.input_names == ['rho_e', 'rho_i', 'psi', 'rho_lam', 'x', 'spacing']
+        assert fd.input_shapes == [(1, 1)] * 6
+        assert fd.output_names == ['r_rtn']
+        assert fd.output_shapes == [(3, 3)]
+
+    def test_matches_closed_form(self):
+        rho_e, rho_i, psi, rho_lam = self.SHAPE
+        for x in np.linspace(0.0, 2.0 * np.pi, 9):
+            r = self._positions(3, self.SHAPE, x, 0.4)
+            for m, x_m in enumerate((x, x + 0.4, x + 0.8)):
+                np.testing.assert_allclose(
+                    r[:, m],
+                    [-rho_e * math.cos(x_m), rho_lam + 2.0 * rho_e * math.sin(x_m),
+                     rho_i * math.sin(x_m + psi)], rtol=0.0, atol=1e-12)
+
+    def test_is_roe_to_rtn_in_other_coordinates(self):
+        """Any elements, any longitude: rho_e = a |de|, rho_i = a |di|, psi the angle
+        from di to de, rho_lam = a dlam, x the longitude from de."""
+        rng = np.random.default_rng(1)
+        for _ in range(20):
+            roe = rng.normal(size=5) * 1e-4
+            lam = rng.uniform(0.0, 2.0 * np.pi)
+            dlam, df, dg, dix, diy = roe
+            angle_e, angle_i = math.atan2(dg, df), math.atan2(diy, dix)
+            shape = (A_GEO * math.hypot(df, dg), A_GEO * math.hypot(dix, diy),
+                     angle_e - angle_i, A_GEO * dlam)
+            np.testing.assert_allclose(self._positions(1, shape, lam - angle_e, 0.0)[:, 0],
+                                       _roe_to_rtn(roe, lam), rtol=0.0, atol=1e-12)
+
+    def test_even_spacing_closes_the_ring(self):
+        """With spacing 2 pi / n, moving one step along the orbit relabels the members."""
+        step = 2.0 * np.pi / 4
+        here = self._positions(4, self.SHAPE, 0.2, step)
+        there = self._positions(4, self.SHAPE, 0.2 + step, step)
+        np.testing.assert_allclose(there, np.roll(here, -1, axis=1), atol=1e-12)
+
+    def test_gradient_matches_finite_differences(self):
+        fn = registry.get('transform.formation_to_rtn')(n=2).function
+        v = ca.SX.sym('v', 6)
+        out = ca.vec(fn(*ca.vertsplit(v)))
+        jacobian = ca.Function('J', [v], [ca.jacobian(out, v)])
+        value = ca.Function('r', [v], [out])
+        at = np.array([*self.SHAPE, 0.7, 1.1])
+        step = 1e-6
+        numeric = np.stack([
+            np.array(value(at + step * e) - value(at - step * e)).ravel() / (2.0 * step)
+            for e in np.eye(6)], axis=1)
+        np.testing.assert_allclose(np.array(jacobian(at)), numeric, atol=1e-7)
+
+    @pytest.mark.parametrize('n', [0, -1, 1.5, True, math.nan])
+    def test_bad_count_refused(self, n):
+        with pytest.raises(ValueError, match="transform.formation_to_rtn"):
+            registry.get('transform.formation_to_rtn')(n=n)

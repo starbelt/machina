@@ -522,11 +522,12 @@ class TestPropagateUniversal:
         assert abs(dt_opt - dt_quarter) < 60.0   # within 60 s of analytical quarter period
 
     def test_transform_registry_count(self):
-        """Phase 3b's 7 transform.* entries, Phase 4c's transform.roe_to_rtn, and the
-        time-aware pair transform.mee_time_of_flight and transform.eci_to_ecef."""
+        """Phase 3b's 7 transform.* entries, Phase 4c's transform.roe_to_rtn, the
+        time-aware pair transform.mee_time_of_flight and transform.eci_to_ecef, and
+        transform.formation_to_rtn."""
         transforms = registry.list_by_domain('transform')
-        assert len(transforms) == 10, (
-            f"Expected 10 transform factories, got {len(transforms)}: {transforms}"
+        assert len(transforms) == 11, (
+            f"Expected 11 transform factories, got {len(transforms)}: {transforms}"
         )
 
 

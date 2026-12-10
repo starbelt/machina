@@ -8,11 +8,12 @@ Registered functions
 transform.roe_to_rtn       -- relative orbital elements -> chief-RTN position
 geometry.rn_min_separation -- minimum radial/normal separation of an e/i formation
 util.synodic_period        -- synodic period of two circular orbits
+transform.formation_to_rtn -- a formation spaced along one relative orbit -> chief-RTN positions
 
 Plain helpers (not registered): :func:`ring_pass_interval`,
 :func:`ring_size_for_interval`.
 
-Importing this module registers the three factories; ``import machina.astro``
+Importing this module registers the four factories; ``import machina.astro``
 imports it.
 
 Relative orbital elements (ROE)
@@ -67,6 +68,7 @@ __all__ = [
     "make_roe_to_rtn",
     "make_rn_min_separation",
     "make_synodic_period",
+    "make_formation_to_rtn",
     "ring_pass_interval",
     "ring_size_for_interval",
 ]
@@ -280,6 +282,71 @@ def make_synodic_period(*, mu: float) -> FunctionDescriptor:
     fn = ca.Function('synodic_period', [a1, a2], [T_syn], ['a1', 'a2'], ['T_syn'])
     return FunctionDescriptor(
         fn, description=f'Synodic period of two circular orbits (mu={mu} km^3/s^2)')
+
+
+# ---------------------------------------------------------------------------
+# transform.formation_to_rtn
+# ---------------------------------------------------------------------------
+
+@register('transform.formation_to_rtn')
+def make_formation_to_rtn(*, n: int) -> FunctionDescriptor:
+    """
+    Factory for the positions of ``n`` spacecraft spaced along one relative
+    orbit, in the chief's RTN frame. The orbit is period-matched
+    (delta a = 0), so it repeats once per chief orbit.
+
+    It is ``transform.roe_to_rtn`` written in the shape of the orbit instead of
+    its elements. The lengths are ``a`` times those deltas, so ``a`` drops out::
+
+        rho_e   = a |de|                    radial amplitude; along-track is twice it
+        rho_i   = a |di|                    cross-track amplitude
+        psi     = angle(de) - angle(di)     phase of the cross-track motion
+        rho_lam = a dlam                    along-track offset of the center
+
+    Factory parameters
+    ------------------
+    n : int
+        Number of spacecraft, >= 1. Sets the output shape.
+
+    Function interface
+    ------------------
+    Inputs
+        rho_e   : (1,1)  -- radial amplitude [any length unit]
+        rho_i   : (1,1)  -- cross-track amplitude [same unit]
+        psi     : (1,1)  -- cross-track phase [rad]
+        rho_lam : (1,1)  -- along-track offset [same unit]
+        x       : (1,1)  -- angle of the first spacecraft along the orbit, the
+                            chief longitude minus angle(de) [rad]
+        spacing : (1,1)  -- angle from each spacecraft to the next [rad]; 2 pi / n
+                            spreads them evenly
+    Output
+        r_rtn : (3,n)  -- one column per spacecraft, RTN [same unit]
+
+    Formulas
+    --------
+    Spacecraft ``m = 0 .. n-1`` is at ``x_m = x + m spacing``::
+
+        R = -rho_e cos x_m
+        T =  rho_lam + 2 rho_e sin x_m
+        N =  rho_i sin(x_m + psi)
+
+    Valid under the assumptions of ``transform.roe_to_rtn``. Every input is a
+    function argument, so a problem can make any of them a decision variable.
+    """
+    n = _require_count('n', n, 'transform.formation_to_rtn')
+
+    names = ['rho_e', 'rho_i', 'psi', 'rho_lam', 'x', 'spacing']
+    inputs = [ca.SX.sym(name) for name in names]
+    rho_e, rho_i, psi, rho_lam, x, spacing = inputs
+
+    # a = 1: the elements then carry the lengths themselves.
+    to_rtn = make_roe_to_rtn(a=1.0).function
+    roe = ca.vertcat(rho_lam, rho_e, 0, rho_i * ca.cos(psi), -rho_i * ca.sin(psi))
+    r_rtn = ca.horzcat(*[to_rtn(roe, x + m * spacing) for m in range(n)])
+
+    fn = ca.Function('formation_to_rtn', inputs, [r_rtn], names, ['r_rtn'])
+    return FunctionDescriptor(
+        fn, description=f'Positions of {n} spacecraft along one relative orbit, chief RTN')
 
 
 # ---------------------------------------------------------------------------

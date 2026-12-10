@@ -1,0 +1,22 @@
+name,value,type,unit,min,max,default,mutability,provenance,source,comment
+DoD,0.8,f64,1,0.01,1.0,,fixed,A,chosen,Battery depth of discharge
+L_fix,237.0,f64,s,0.0,3600.0,,fixed,E,sum of the mean loop terms other than detection (thesis timeline),"Loop latency without the detector, used as the reference"
+R_side,20000.0,f64,m,0.0,1000000.0,,fixed,A,10 km link budget at -16 dBi scaled to a -10 dBi side lobe; not public,Range at which the reference dish closes a side-lobe link
+T_eclipse,4320.0,f64,s,0.0,7200.0,,fixed,P,72 min: longest GEO eclipse,Longest GEO eclipse
+T_refresh,300.0,f64,s,1.0,3600.0,,fixed,D,GOES-R ABI Mode 6A CONUS refresh: 5 min,Time between scans the client sends
+T_sid,86164.0905,f64,s,86000.0,86400.0,,fixed,P,sidereal day,Sidereal day: the period of every relative orbit
+boresight_tilt,0.10471975511965978,f64,rad,-1.5707963267948966,1.5707963267948966,,fixed,P,6 deg: direction of Wallops Island seen from 75 W,"Tilt of the client's raw-link antenna from nadir, positive north"
+d_max,1.5,f64,m,0.01,10.0,,design,A,chosen,Largest receive dish
+d_min,0.3,f64,m,0.01,10.0,,design,A,chosen,Smallest receive dish
+d_ref,0.4,f64,m,0.01,10.0,,fixed,A,dish of the link budget (0.3 to 0.5 m),Reference dish diameter
+eta_b,0.9,f64,1,0.01,1.0,,fixed,A,chosen,Battery efficiency
+kappa,212.5,f64,W/m^2,1.0,1500.0,,fixed,E,30 % cells with SMAD losses: I_d 0.77 L_d 0.85 X_e 0.65 X_d 0.85,Cycle-average array power per unit area
+mu_0,0.94,f64,kg,0.0,100.0,,fixed,E,fit: 0.5 m is 1.5 kg and 1.5 m is 6 kg (SMAD Tables 21-7 and 21-8),"Antenna mass law, fixed term"
+mu_2,2.25,f64,kg/m^2,0.0,100.0,,fixed,E,fit: 0.5 m is 1.5 kg and 1.5 m is 6 kg (SMAD Tables 21-7 and 21-8),"Antenna mass law, area term (times diameter squared)"
+n_max,4,u8,1,1,8,,fixed,A,chosen,Largest formation around one client
+phi_block,1.7453292519943295,f64,rad,0.0,3.1415926535897936,,fixed,A,100 deg; the side-lobe pattern is not public,Off-axis angle beyond which the client's body blocks the link
+q,2.0,f64,1,0.1,20.0,,fixed,A,chosen; the value falls from 0.9 to 0.1 over a factor of 9 in latency,Steepness of the value curve
+r_safe,10000.0,f64,m,0.0,100000.0,,fixed,A,distance treated as safe by Pessina et al. (ISSFD 2015),Minimum radial-normal separation from the client
+sigma_A,2.5,f64,kg/m^2,0.0,50.0,,fixed,D,SMAD Table 21-15 (2.3 to 2.8),Solar array mass per unit area
+sigma_B,2.222222222222222e-06,f64,kg/J,0.0,0.001,,fixed,D,125 Wh/kg (SMAD Table 21-18),Battery mass per unit stored energy
+tau,1800.0,f64,s,1.0,86400.0,,fixed,E,time for a fire to cross one 2 km pixel: 30 min (24 to 48 min),Fire timescale: a latency of tau halves the value
