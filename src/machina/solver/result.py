@@ -50,7 +50,7 @@ class IterateLog:
     solver started from. Like the result itself, the log holds plain numpy
     arrays and can be pickled.
 
-    What the rows are (measured, see ``machina.solver.recorder``):
+    The rows (see ``machina.solver.recorder``):
 
     * Row 0 is the solver's starting point. For IPOPT that is the initial
       guess only when the guess is off its bounds; a guess that sits on a
@@ -70,9 +70,8 @@ class IterateLog:
     ``tolerance`` is the convergence tolerance the solver was built with
     (IPOPT's ``tol``): the level ``inf_pr`` and ``inf_du`` have to come under.
     IPOPT's own stopping test divides the dual infeasibility by a scaling
-    factor of 1 or more first, so the two series say how far the solve is from
-    done, not the exact iteration it stops at. ``None`` for a plugin without
-    one such number.
+    factor of 1 or more first, so it can stop before ``inf_du`` is under
+    ``tolerance``. ``None`` for a plugin without such a tolerance.
     """
 
     # Decision vector per iterate, shape (iterates, n_x), laid out like the
@@ -151,10 +150,8 @@ class SolutionResult:
     """
     Structured output from a single ``SolverBackend.solve()`` call.
 
-    All numeric fields are plain numpy arrays in **physical units**: when the
-    backend scales variables or constraints, values and multipliers are
-    converted back before they land here. Callers never need to interact with
-    CasADi types after the solve returns, and a result can be pickled.
+    All numeric fields are plain numpy arrays in physical units, also when the
+    backend scales variables or constraints. A result can be pickled.
 
     Named variable values are the primary access point. Use dict-style indexing
     (``result['sma']``) as a shorthand for ``result.x_opt['sma']``.
@@ -264,8 +261,8 @@ class SolutionResult:
     # For a mixed-integer solve with HiGHS, None otherwise. ``mip_bound`` is a
     # proven bound: no solution has a lower objective. ``mip_gap`` is how far f_opt
     # is above it, relative to |f_opt|: 0 at a proven optimum, inf when no solution
-    # was found. A solve stopped by a limit has success False, and a finite gap
-    # then says that x_opt is the best solution found so far.
+    # was found. A solve stopped by a limit has success False. If the gap is then
+    # finite, x_opt is the best solution found.
     mip_bound: float | None = None
     mip_gap: float | None = None
 

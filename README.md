@@ -95,6 +95,10 @@ none of those is an error, not a guess. Results are in physical units with named
 shadow prices (`res.constraint("sat/apogee_altitude").multiplier`), bound multipliers, parameter
 sensitivities and the per-term cost breakdown; `solve(warm_start=previous)` reuses the duals.
 
+The largest example is [examples/flyby_fleet/](examples/flyby_fleet/README.md), a mixed-integer
+linear program solved with HiGHS. It sweeps two parameters without a rebuild and compares the
+results with enumeration and with Gurobi. To run it: `python examples/flyby_fleet/run.py`.
+
 The examples in `examples/` all run headless (`make examples`). Two build on `Problem`:
 `fleet_budget.py` is the file to copy when you write your own component (two payloads in scopes,
 a budget that reads both by absolute path, roles and provenance, the shadow price of the cap),

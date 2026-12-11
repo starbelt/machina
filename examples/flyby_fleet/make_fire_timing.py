@@ -1,15 +1,14 @@
 """
-Build data/fire_timing.csv: when, along the relative orbit, the fires start.
-
-You do not need to run this. It reads a table of the thesis repository that is not published;
-the CSV it writes is committed, and everything else in this example reads that CSV.
-
-A relative orbit lasts one sidereal day, so it drifts about 4 minutes per day against the clock.
-Each fire of the 2025 season replay is placed on that sidereal cycle, counted from EPOCH_ISO,
-and weighted by the value the replay credits it at full reception. The output is the share of the
-season's value whose fires start in each of the cycle's scans.
+Build data/fire_timing.csv: the share of the season value by the scan in which a fire starts.
 
     python examples/flyby_fleet/make_fire_timing.py <run>/per_track.csv
+
+The input is a table from the thesis repository, which is not published. The output is committed,
+so the other scripts run without the input.
+
+A relative orbit lasts one sidereal day, about 4 minutes less than a solar day. Each fire of the
+2025 season replay is assigned to a scan of the sidereal cycle that starts at EPOCH_ISO. Its
+weight is its value in the replay with every scan received.
 """
 
 import argparse
@@ -26,17 +25,17 @@ from flyby_fleet.inputs import DATA, load_params
 from flyby_fleet.reception import EPOCH_ISO, scans_per_orbit
 from machina.astro.time import seconds_from_iso
 
-# per_track.csv counts t0 in seconds from here.
+# Time zero of t0 [s] in per_track.csv.
 REPLAY_ZERO_ISO = "2025-01-01T00:00:00Z"
 
 
 def fire_weights(rows, p) -> np.ndarray:
-    """Share of the replayed value whose fires start in each scan of the sidereal cycle."""
+    """Share of the replayed value from fires that start in each scan of the sidereal cycle."""
     scans = scans_per_orbit(p)
     offset = seconds_from_iso(REPLAY_ZERO_ISO) - seconds_from_iso(EPOCH_ISO)
     weights = np.zeros(scans)
     for row in rows:
-        if int(float(row["headline"])) != 1:    # the fires the season score is taken over
+        if int(float(row["headline"])) != 1:    # not counted in the season score
             continue
         cycles = (float(row["t0"]) + offset) / p.T_sid
         weights[int(math.floor((cycles % 1.0) * scans))] += float(row["G"])

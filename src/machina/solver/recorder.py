@@ -2,11 +2,11 @@
 The iteration callback behind ``SolverBackend.build(record=True)``.
 
 ``nlpsol`` calls the object given as its ``iteration_callback`` option once
-per iteration with the solver's current point. Measured 2026-12-07 on a toy
-NLP, with CasADi 3.7.2 (Python 3.12) and 3.8.1 (Python 3.10) alike:
+per iteration with the solver's current point. Behavior measured with CasADi
+3.7.2 (Python 3.12) and 3.8.1 (Python 3.10):
 
 * It is called ``iterations + 1`` times: the starting point, then once per
-  iteration. The last call carries the returned solution exactly.
+  iteration. The last call carries the returned solution.
 * It receives ``x``, ``f``, ``g``, ``lam_x`` and ``lam_g`` in the solver's own
   (scaled) units, and ``g`` is the constraint vector at that ``x``. ``lam_p``
   is not delivered: it reads 0 in every call.
@@ -14,13 +14,13 @@ NLP, with CasADi 3.7.2 (Python 3.12) and 3.8.1 (Python 3.10) alike:
   bounds. A guess on a bound comes back moved 1 % inside (``bound_push``).
 * Recording does not change the solve: the solution is bit-identical with and
   without it, and ``expand=True`` still works.
-* IPOPT and sqpmethod call it. bonmin and fatrop accept the option and never
-  do (``PluginSpec.iteration_callback`` records which is which).
+* IPOPT and sqpmethod call it. bonmin and fatrop accept the option but do not
+  call it (``PluginSpec.iteration_callback``).
 * An exception that leaves ``eval`` stops the solve: IPOPT returns
   ``User_Requested_Stop`` with ``success`` False, CasADi prints a warning, and
-  no Python exception reaches the caller. So ``eval`` below only copies,
-  keeps whatever went wrong and always tells the solver to go on;
-  ``SolverBackend.solve()`` raises afterwards when copying failed.
+  no Python exception reaches the caller. ``eval`` below therefore stores any
+  exception and lets the solver continue, and ``SolverBackend.solve()`` raises
+  afterwards.
 """
 
 import casadi as ca
@@ -55,7 +55,7 @@ class IterateRecorder(ca.Callback):
         self._picks = tuple(names.index(name) for name in FIELDS)
         self.rows: list = []
         self.error = None
-        # construct() asks the get_* methods below, so it comes last.
+        # construct() calls the get_* methods below, so it comes last.
         self.construct('machina_iterates', {})
 
     def reset(self) -> None:
@@ -84,7 +84,7 @@ class IterateRecorder(ca.Callback):
             try:
                 self.rows.append(tuple(_copy(arg[i]) for i in self._picks))
             except Exception as error:
-                # Nothing may leave this method (see the module docstring). Stop recording
-                # and let the solve finish; solve() reports the failure.
+                # An exception must not leave this method (see the module docstring).
+                # solve() reports it.
                 self.error = error
-        return [0]          # 0: carry on
+        return [0]          # 0: continue

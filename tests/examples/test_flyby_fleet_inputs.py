@@ -1,4 +1,4 @@
-"""The flyby fleet example's input tables: legal, complete, and what the loaders refuse."""
+"""Tests of the flyby fleet input tables and their loaders."""
 
 import sys
 from pathlib import Path
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.requires_casadi
 class TestTheParameterTable:
 
     def test_it_passes_the_params_check(self, capsys, monkeypatch):
-        # Declared afresh: an earlier import's declarations are gone with that test's registry.
+        # Import the module again, because the parameter registry is reset between tests.
         monkeypatch.delitem(sys.modules, "flyby_fleet.parameters", raising=False)
         code = cli.main(["params", "check", "--csv", str(HERE / "params.csv"),
                          "--modules", "flyby_fleet.parameters"])

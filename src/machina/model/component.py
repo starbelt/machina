@@ -1,27 +1,21 @@
 """
-``Component`` -- one piece of a model, declaring what it reads and what it
-contributes -- plus the things it may own or emit.
+``Component``, the unit of a model, and the objects that it declares.
 
-The declare/build split is the good idea shared by both lineages: a component
-states its interface without constructing any symbols, so the builder can lay
-out vectors, resolve dependencies and detect conflicts *before* anything is
-built. Only then does ``build()`` run with the symbols already sliced out.
+``declare()`` returns the interface of a component without constructing any
+symbols. The builder lays out vectors, resolves dependencies and detects
+conflicts from the interfaces, and then runs ``build()``.
 
-This is icarus-dynamics' ``Declaration`` with three additions from machina's
-April 2026 prototype:
+The ``Declaration`` is adapted from icarus-dynamics, with these additions:
 
 ``quantities``
-    Leaves the component **owns** rather than reads: an orbital element, a
-    power cap, a gain. A quantity is *private* to its component -- it is not
-    a registry signal, it carries its own shape and unit, and only its owner
-    sees it. A component that wants to share one produces a signal from it.
-    That keeps "coupling is a signal dependency" true without exception, and
-    keeps the decision-variable namespace out of the global signal namespace.
+    Leaves that belong to the component: an orbital element, a power cap, a
+    gain. A quantity is *private* to its component. It is not a registry
+    signal, and it carries its own shape and unit. To share a quantity, a
+    component produces a signal from it, so components couple only through
+    signals.
 
 ``constraints`` / ``costs``
-    Declared ``h`` and ``J`` outputs. The component that knows the physics
-    owns its feasibility constraints; the problem decides which cost terms
-    enter the objective and with what weight (Decision Log #20 and #34).
+    Declared ``h`` and ``J`` outputs (Decision Log #20 and #34).
 
 Consumed names resolve lexically against the enclosing scopes. A consumed
 entry is either a bare signal name (``"mass"``) or an explicit
@@ -33,7 +27,7 @@ instances of one signal::
 The local name is what the component's ``ca.Function`` calls its argument,
 so it must be a Python identifier; the reference may be a scoped or absolute
 instance path. Produced names are always bare: a component produces into its
-own scope and nowhere else.
+own scope.
 """
 
 import math
@@ -59,8 +53,8 @@ __all__ = [
 class Role(Enum):
     """What a quantity becomes when the problem is compiled.
 
-    ``FLEXIBLE`` means the component has no opinion and the problem decides,
-    falling back to ``Quantity.default_role``.
+    ``FLEXIBLE`` leaves the role to the problem. The fallback is
+    ``Quantity.default_role``.
     """
 
     FLEXIBLE = "flexible"
@@ -72,16 +66,16 @@ class Role(Enum):
 
 @dataclass(frozen=True)
 class Quantity:
-    """A leaf the component owns. Replaces April's ``QuantityDeclaration``.
+    """A leaf that belongs to one component.
 
     ``param`` links the quantity to a :mod:`machina.params` declaration by
     name, so its value, bounds and documentation can come from the params CSV
     with provenance attached.
 
     ``scale`` is the quantity's nominal magnitude. The compiler passes it to
-    ``SolverBackend.add_variable(scale=)``, so the solver sees ``x / scale``
-    while every caller stays in physical units (vault: Solver Backend,
-    Decision Log #53). It is a scalar or an array of the declared shape,
+    ``SolverBackend.add_variable(scale=)``, so the solver works on
+    ``x / scale`` and every caller works in physical units (vault: Solver
+    Backend, Decision Log #53). It is a scalar or an array of the declared shape,
     strictly positive; the default ``1.0`` means unscaled.
     """
 
@@ -142,8 +136,8 @@ class Constraint:
     """A declared ``h`` output. Bounds are in the component's own units.
 
     ``scale`` is the nominal magnitude of the constraint rows. The compiler
-    passes it to ``SolverBackend.add_constraint(scale=)``, so the solver sees
-    ``g / scale`` while every caller stays in physical units (vault: Solver
+    passes it to ``SolverBackend.add_constraint(scale=)``, so the solver works
+    on ``g / scale`` and every caller works in physical units (vault: Solver
     Backend, Decision Log #53). It is a scalar or an array of the declared
     shape, strictly positive; the default ``1.0`` means unscaled.
     """
@@ -175,9 +169,8 @@ class Constraint:
 class Cost:
     """A declared ``J`` output: one scalar candidate term for the objective.
 
-    ``weight`` is the component's own suggestion. The problem applies it and
-    may override it; it may also be a solver parameter, so a weight can be
-    swept without rebuilding.
+    The problem multiplies the term by ``weight``. A weight that is a solver
+    parameter can be swept without a rebuild.
     """
 
     name: str
@@ -299,8 +292,8 @@ class Component(ABC):
     ``h`` (constraints) and ``J`` (cost terms); all are optional, and a
     component returning ``{}`` is legal and contributes nothing.
 
-    Functions are built in SX. Whether they are wired with SX leaves (the
-    simulation path) or MX leaves (the NLP path) is the builder's business.
+    Functions are built in SX. The builder wires them with SX leaves for a
+    simulation or MX leaves for an NLP.
     """
 
     def __init__(self, name: str = None):
@@ -314,15 +307,14 @@ class Component(ABC):
 
     @abstractmethod
     def declare(self) -> Declaration:
-        """The interface. Must construct no symbols -- it runs before layout."""
+        """The interface. Must construct no symbols, because it runs before layout."""
 
     @abstractmethod
     def build(self, helpers: dict) -> dict:
         """The physics, as ``ca.Function`` objects keyed ``f``, ``g``, ``h``, ``J``.
 
-        ``helpers`` holds exactly the names declared under
-        ``Declaration.helpers`` and nothing else, so a component cannot
-        quietly grow a dependency it did not declare.
+        ``helpers`` holds only the names declared under
+        ``Declaration.helpers``.
         """
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
@@ -384,12 +376,11 @@ def _shape(shape, what: str) -> tuple:
 
 
 def _sequence(value, group: str) -> tuple:
-    """A declaration group as a tuple, refusing the two silent mistakes.
+    """A declaration group as a tuple, refusing a string and a set.
 
-    A bare string is the missing one-tuple comma -- ``("mass")`` is ``"mass"``
-    -- and would be iterated character by character. A set has no order, and
-    outputs are matched to names by position, so a set would make the model
-    change with ``PYTHONHASHSEED``.
+    ``("mass")`` is the string ``"mass"`` and would be iterated character by
+    character. A set has no order, and outputs are matched to names by
+    position, so the model would change with ``PYTHONHASHSEED``.
     """
     if isinstance(value, str):
         raise ModelError(
@@ -432,9 +423,8 @@ def numeric(value, shape: tuple, what: str, *, finite: bool = False) -> np.ndarr
 
     A scalar broadcasts; an array of the declared shape is read column-major;
     a 1-D array of the right length is taken as already column-major; a row
-    given for a column vector (or the reverse) is accepted. Anything else --
-    and strings, booleans and NaN -- is refused here, at the declaration,
-    rather than at compile time with a message naming a solver variable.
+    given for a column vector (or the reverse) is accepted. Anything else is
+    refused, and so are strings, booleans and NaN.
     """
     shape = tuple(shape)
     numel = shape[0] * shape[1]

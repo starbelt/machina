@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Flyby fleet</title>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.133/Build/Cesium/Cesium.js"></script>
+    <style>
+      html, body, #globe { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+      .overlay { position: absolute; top: 10px; left: 10px; padding: 8px 12px; border-radius: 6px;
+                 background: rgba(0, 0, 0, 0.55); color: white; font: 12px sans-serif; }
+      .overlay table { border-spacing: 0; margin: 4px 0 8px; }
+      .overlay td { padding: 1px 12px 1px 0; }
+      .overlay .note { margin-top: 8px; }
+      .overlay label { display: block; margin-top: 2px; }
+    </style>
+  </head>
+  <body>
+    <div id="globe"></div>
+    <div class="overlay">
+      <strong>Design</strong>
+      <table id="design"></table>
+      <strong>Receiving now</strong>
+      <table id="receiving"></table>
+      <strong>View</strong>
+      <div id="views"></div>
+      <label><input type="checkbox" id="range"> Dish range</label>
+      <div class="note">Green: a flyby receives here. Gray: it does not.</div>
+    </div>
+
+    <!-- Written by view.py: DESIGN and CZML. -->
+    <script src="data.js"></script>
+    <script>
+      const imagery = Cesium.ImageryLayer.fromProviderAsync(
+        Cesium.TileMapServiceImageryProvider.fromUrl(
+          Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII")));
+      const viewer = new Cesium.Viewer("globe", {
+        baseLayer: imagery, baseLayerPicker: false, geocoder: false, homeButton: false,
+        sceneModePicker: false, navigationHelpButton: false, infoBox: false,
+        selectionIndicator: false, shouldAnimate: true,
+      });
+      viewer.scene.sun.show = false;
+      viewer.scene.moon.show = false;
+
+      function addRow(table, name, value) {
+        const row = document.getElementById(table).insertRow();
+        row.insertCell().textContent = name;
+        const cell = row.insertCell();
+        cell.textContent = value;
+        return cell;
+      }
+
+      function addButton(text, action) {
+        const button = document.createElement("button");
+        button.className = "cesium-button";
+        button.textContent = text;
+        button.onclick = action;
+        document.getElementById("views").append(button);
+      }
+
+      // The whole fleet, from above the northern hemisphere.
+      function viewFleet(orbit) {
+        orbit.show = true;
+        viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+        viewer.camera.setView({destination: Cesium.Cartesian3.fromDegrees(-106, 35, 1.15e8)});
+      }
+
+      // One client, from the side opposite to the Earth. The axes of the frame are east, north
+      // and up (radial). The camera is turned down to keep the Earth in view.
+      function viewClient(orbit, entity) {
+        orbit.show = false;
+        const position = entity.position.getValue(viewer.clock.currentTime);
+        viewer.camera.lookAtTransform(Cesium.Transforms.eastNorthUpToFixedFrame(position),
+                                      new Cesium.Cartesian3(-16e3, -32e3, 66e3));
+        viewer.camera.lookDown(Cesium.Math.toRadians(9));
+      }
+
+      for (const [name, value] of DESIGN.rows) {
+        addRow("design", name, value);
+      }
+
+      Cesium.CzmlDataSource.load(CZML).then((source) => {
+        const entity = (id) => source.entities.getById(id);
+        viewer.dataSources.add(source);
+
+        const orbit = entity("geo");
+        addButton("Fleet", () => viewFleet(orbit));
+        for (const client of DESIGN.clients) {
+          addButton(client.label, () => viewClient(orbit, entity(client.id)));
+          client.cell = addRow("receiving", client.label, "");
+        }
+        viewClient(orbit, entity(DESIGN.clients[0].id));
+
+        const box = document.getElementById("range");
+        box.onchange = () => {
+          for (const client of DESIGN.clients) {
+            const sphere = entity(`${client.id}/range`);
+            if (sphere) {
+              sphere.show = box.checked;
+            }
+          }
+        };
+        box.onchange();
+
+        viewer.clock.onTick.addEventListener((clock) => {
+          for (const client of DESIGN.clients) {
+            const now = client.links.filter(
+              (id) => entity(id).polyline.show.getValue(clock.currentTime));
+            const letters = now.map((id) => id.split("/")[1]);
+            client.cell.textContent = letters.length ? `Flyby ${letters.join(", ")}` : "none";
+          }
+        });
+      });
+    </script>
+  </body>
+</html>

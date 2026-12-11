@@ -1,24 +1,22 @@
 """
-The catalog: every formation the MILP may choose for a client, and what each is worth.
+Catalog of the formations that the MILP can select, with the value factor of each.
+
+    python examples/flyby_fleet/catalog.py          rebuilds data/catalog.csv
 
 A formation is a relative orbit, a number of flybys, their spacing and their start phase. The
-catalog lists a grid of them and holds, for each, the value factor g at every dish size in
-DISHES. It is committed as data/catalog.csv; rebuild that file with
+catalog is a grid of formations, with the value factor g of each at every dish size in DISHES.
+Two rules limit its size.
 
-    python examples/flyby_fleet/catalog.py
-
-Two facts keep it small.
-
-Every orbit sits on the separation limit. The radial-normal separation of an orbit is r_safe
-when its radial amplitude is
+1. Each orbit has the smallest radial amplitude that keeps the radial-normal separation r_safe:
 
     rho_e = r_safe sqrt((rho_i^2 - r_safe^2) / (rho_i^2 cos^2 psi - r_safe^2)),
 
-or r_safe when rho_i = r_safe and psi = 0. A larger rho_e only takes the flyby farther away.
+   or rho_e = r_safe when rho_i = r_safe and sin psi = 0.
 
-Dominated formations are dropped. A formation cannot improve the optimum when another one has
-no more flybys and is worth at least as much at every dish size: swapping it in keeps the dish
-and the mass, never adds a flyby and never loses value. This is exact, not a tolerance.
+2. A formation is kept if, at some dish between the smallest and the largest, no formation with as
+   many flybys or fewer has a larger value factor. The value factor is interpolated linearly
+   between dish sizes, as in the MILP. All flybys have the same dish and all clients use the same
+   catalog, so the formations that are removed do not change the optimum.
 """
 
 import csv
@@ -41,23 +39,26 @@ from flyby_fleet.reception import (
     smallest_dish,
 )
 
-__all__ = ["DISHES", "Catalog", "build", "undominated", "save", "load"]
+__all__ = ["DISHES", "Catalog", "build", "ever_best", "save", "load"]
 
-# Dish diameters [m]: fine where the value changes fast, coarse where it has leveled off.
-DISHES = (0.3, 0.325, 0.35, 0.375, 0.4, 0.425, 0.45, 0.475, 0.5, 0.55, 0.6,
+# Dish diameters [m], at smaller steps where the value factor changes faster.
+DISHES = (0.3, 0.3125, 0.325, 0.3375, 0.35, 0.3625, 0.375, 0.3875, 0.4, 0.4125, 0.425, 0.4375,
+          0.45, 0.4625, 0.475, 0.4875, 0.5, 0.55, 0.6,
           0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5)
 
 # The grid, with lengths in units of r_safe and angles in degrees.
 CROSS_TRACK = (1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
 PSI = (0, 15, 30, -15, -30, 180, 165, 195, 150, 210)
 OFFSET = (-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0)
-SPACING = (60, 90, 120, 180)    # 60 and above keep every two flybys r_safe apart
-START_EVERY = 7                 # scans between start phases: 35 minutes
+# Finer offsets for the smallest orbit (cross-track 1), which is the best for a small dish.
+FINE_OFFSET = (-4.0, -3.0, -2.0, *(i / 20 for i in range(-20, 21)), 2.0, 3.0, 4.0)
+SPACING = tuple(range(60, 181, 10))     # at 60 or more, flybys stay r_safe apart
+START_EVERY = 7                         # scans between start phases: 35 minutes
 
 
 @dataclass(frozen=True)
 class Catalog:
-    """Formations and their value factors. Entry 0 is the empty formation, worth nothing."""
+    """Formations and their value factors. Entry 0 is the empty formation, with zero value."""
 
     formations: tuple       # of Formation
     dishes: np.ndarray      # (K,) [m]
@@ -65,12 +66,12 @@ class Catalog:
 
     @property
     def counts(self) -> np.ndarray:
-        """Flybys in each formation."""
+        """Number of flybys in each formation."""
         return np.array([f.n for f in self.formations])
 
 
 def orbits(p):
-    """Every relative orbit of the grid: ``(rho_e, rho_i, psi, rho_lam)``, on the limit."""
+    """Relative orbits of the grid, at the separation limit: ``(rho_e, rho_i, psi, rho_lam)``."""
     r = p.r_safe
     for multiple in CROSS_TRACK:
         rho_i = multiple * r
@@ -82,13 +83,13 @@ def orbits(p):
                 rho_e = r * math.sqrt((rho_i ** 2 - r ** 2)
                                       / ((rho_i * math.cos(psi)) ** 2 - r ** 2))
             else:
-                continue        # no rho_e reaches the separation
-            for offset in OFFSET:
+                continue        # no rho_e gives the separation
+            for offset in FINE_OFFSET if multiple == 1.0 else OFFSET:
                 yield rho_e, rho_i, psi, offset * r
 
 
 def candidates(p):
-    """Every formation of the grid, at start phase zero."""
+    """Formations of the grid, at start phase zero."""
     for rho_e, rho_i, psi, rho_lam in orbits(p):
         yield Formation(1, rho_e, rho_i, psi, rho_lam)
         for n in range(2, int(p.n_max) + 1):
@@ -97,28 +98,50 @@ def candidates(p):
                     yield Formation(n, rho_e, rho_i, psi, rho_lam, spacing=math.radians(spacing))
 
 
-def undominated(counts, values) -> list:
-    """Positions of the formations to keep, in increasing number of flybys.
+def _highest(left, right) -> list:
+    """Indices of the lines that are highest at some dish between two dish sizes.
 
-    ``counts`` is (formations,), ``values`` is (formations, K). Of formations that are equal
-    the first is kept.
+    ``left`` and ``right`` are the values of the lines at the two sizes. Of equal lines, only the
+    first is listed.
+    """
+    slope = right - left
+    tied = np.flatnonzero(left == left.max())
+    line = tied[slope[tied].argmax()]
+    found = [line]
+    while True:
+        # The next highest line is the steeper line with the first crossing.
+        steeper = np.flatnonzero(slope > slope[line])
+        meet = (left[line] - left[steeper]) / (slope[steeper] - slope[line])
+        if not (meet < 1.0).any():
+            return found
+        tied = steeper[meet == meet.min()]
+        line = tied[slope[tied].argmax()]
+        found.append(line)
+
+
+def ever_best(counts, values) -> list:
+    """Indices of the formations to keep, in increasing number of flybys.
+
+    ``counts`` is (formations,), ``values`` is (formations, K). A formation is kept if it is the
+    best at some dish for some limit on the number of flybys. Of equal formations, the one with
+    the fewest flybys is kept, then the first.
     """
     counts, values = np.asarray(counts), np.asarray(values)
-    # A formation that dominates another comes before it in this order.
-    order = np.lexsort((-values.sum(axis=1), counts))
-    kept, table = [], np.zeros((0, values.shape[1]))
-    for i in order:
-        if not (table >= values[i]).all(axis=1).any():
-            kept.append(int(i))
-            table = np.vstack([table, values[i]])
-    return kept
+    order = np.argsort(counts, kind="stable")
+    counts, columns = counts[order], values[order].T
+    keep = np.zeros(len(order), dtype=bool)
+    for limit in np.unique(counts):
+        allowed = np.searchsorted(counts, limit, side="right")
+        for left, right in zip(columns[:-1, :allowed], columns[1:, :allowed]):
+            keep[_highest(left, right)] = True
+    return order[keep].tolist()
 
 
 def build(p, weights, dishes=DISHES) -> tuple:
-    """``(catalog, candidates)``: the undominated formations, and how many were tried."""
+    """``(catalog, tried)``: the catalog, and the number of formations evaluated."""
     scans = scans_per_orbit(p)
     starts = np.arange(0, scans, START_EVERY)
-    # A flyby that starts m scans further along meets the fires m scans earlier.
+    # A start phase of m scans is equivalent to a shift of the fire timing by m scans.
     shifted = np.stack([np.roll(weights, m) for m in starts])
 
     formations, tables = [], []
@@ -133,14 +156,15 @@ def build(p, weights, dishes=DISHES) -> tuple:
         formations.extend(
             Formation(f.n, f.rho_e, f.rho_i, f.psi, f.rho_lam, 2.0 * math.pi * m / scans,
                       f.spacing) for m in starts)
-    # Six decimals: what the file holds, and the same on every machine.
-    values = np.round(np.concatenate(tables), 6)
+    # Integers in units of 1e-6, the precision of the file. Equal values then compare equal, and
+    # the result is the same on every machine.
+    values = np.rint(1e6 * np.concatenate(tables)).astype(int)
 
-    keep = undominated([f.n for f in formations], values)
+    keep = ever_best([f.n for f in formations], values)
     return Catalog(
         formations=(Formation(0), *(formations[i] for i in keep)),
         dishes=np.array(dishes),
-        values=np.vstack([np.zeros(len(dishes)), values[keep]]),
+        values=np.vstack([np.zeros(len(dishes)), values[keep] / 1e6]),
     ), len(formations)
 
 

@@ -1,7 +1,7 @@
 """
-The parameters of the flyby fleet example, declared. Their values are in params.csv.
+Parameter declarations of the flyby fleet example. The values are in params.csv.
 
-machina's params tool keeps the two in step and never guesses a value:
+To check params.csv against the declarations:
 
     cd examples
     python -m machina params check --csv flyby_fleet/params.csv --modules flyby_fleet.parameters
@@ -11,7 +11,7 @@ from machina.params import param
 
 
 def _declare(name, unit, lo, hi, doc, *, type="f64", mutability="fixed"):  # noqa: A002
-    # "static": read as numbers by ordinary Python, never inside a CasADi expression.
+    # "static": a Python number that is not a CasADi symbol.
     param(name, type=type, unit=unit, lo=lo, hi=hi, mutability=mutability, doc=doc,
           kind="static")
 

@@ -1,4 +1,4 @@
-"""The flyby fleet example's formation catalog: what is in it, and what may be left out of it."""
+"""Tests of the flyby fleet formation catalog."""
 
 import itertools
 
@@ -7,14 +7,16 @@ import pytest
 
 pytest.importorskip("casadi")
 
-from flyby_fleet.catalog import DISHES, build, candidates, load, orbits, save, undominated
+from flyby_fleet.catalog import DISHES, build, candidates, ever_best, load, orbits, save
 from flyby_fleet.inputs import DATA, load_fire_timing, load_params
 from flyby_fleet.reception import (
     Formation,
     min_separation,
     positions,
     received,
+    receives,
     scans_per_orbit,
+    smallest_dish,
     value_factor,
 )
 
@@ -48,40 +50,56 @@ class TestTheGrid:
         assert list(DISHES) == sorted(set(DISHES))
 
 
-class TestDominatedFormationsAreDropped:
+class TestFormationsThatAreNeverTheBestAreDropped:
 
     def test_by_hand(self):
-        counts = [1, 1, 2, 2, 1]
-        values = [[0.5, 0.9],       # kept
-                  [0.6, 0.7],       # kept: better on the first dish
+        counts = [1, 1, 1, 2, 2, 1]
+        values = [[0.5, 0.9],       # kept: the best of one flyby with the large dish
+                  [0.6, 0.7],       # kept: the best of one flyby with the small dish
+                  [0.54, 0.79],     # dropped: at each dish another formation is better
                   [0.5, 0.9],       # dropped: entry 0 does as well with one flyby
-                  [0.6, 0.95],      # kept: worth the second flyby
+                  [0.6, 0.95],      # kept: the best of two flybys with the large dish
                   [0.5, 0.9]]       # dropped: equal to entry 0
-        assert sorted(undominated(counts, values)) == [0, 1, 3]
+        assert sorted(ever_best(counts, values)) == [0, 1, 4]
 
-    @pytest.mark.parametrize("seed", range(5))
-    def test_what_is_kept_is_exactly_the_frontier(self, seed):
+    def test_one_that_is_best_only_between_two_dishes_is_kept(self):
+        assert sorted(ever_best([1, 1, 1], [[1.0, 0.0], [0.0, 1.0], [0.6, 0.6]])) == [0, 1, 2]
+        assert sorted(ever_best([1, 1, 1], [[1.0, 0.0], [0.0, 1.0], [0.5, 0.4]])) == [0, 1]
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_what_is_kept_is_exactly_what_is_ever_the_best(self, seed):
+        """Compare with brute force: the highest line changes only where two lines cross."""
         rng = np.random.default_rng(seed)
-        counts = rng.integers(1, 4, size=120)
-        values = np.round(np.sort(rng.random((120, 3)), axis=1), 1)     # rounded, so ties occur
-        kept = undominated(counts, values)
-
-        def dominates(a, b):
-            return counts[a] <= counts[b] and (values[a] >= values[b]).all()
-
-        for i in range(120):
-            others = [k for k in kept if k != i and dominates(k, i)]
-            assert bool(others) == (i not in kept), i
+        counts = rng.integers(1, 4, size=40)
+        values = np.sort(rng.integers(0, 11, size=(40, 3)), axis=1)     # few numbers, for ties
+        expected = set()
+        for limit in (1, 2, 3):
+            # In the order of the tie rule: fewest flybys, then first.
+            allowed = [i for i in np.argsort(counts, kind="stable") if counts[i] <= limit]
+            for left, right in ((values[:, 0], values[:, 1]), (values[:, 1], values[:, 2])):
+                slope = right - left
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    cross = ((left[:, None] - left) / (slope - slope[:, None])).ravel()
+                cross = cross[np.isfinite(cross) & (cross > 0.0) & (cross < 1.0)]
+                ends = np.unique(np.round(np.concatenate([[0.0], cross, [1.0]]), 9))
+                for t in (ends[:-1] + ends[1:]) / 2.0:
+                    line = np.round((left + t * slope)[allowed], 12)
+                    expected.add(int(allowed[line.argmax()]))
+        assert sorted(ever_best(counts, values)) == sorted(expected)
 
     @pytest.mark.parametrize("seed", range(5))
     def test_the_best_value_for_any_dish_and_flyby_limit_is_unchanged(self, seed):
         rng = np.random.default_rng(seed)
         counts = rng.integers(1, 5, size=300)
         values = rng.random((300, 6))
-        kept = undominated(counts, values)
+        kept = ever_best(counts, values)
+        assert len(kept) < 150
+        # At the dish sizes and between them, by linear interpolation.
+        dishes = np.linspace(0.0, 5.0, 501)
+        lines = np.array([np.interp(dishes, np.arange(6), v) for v in values])
         for limit in range(1, 5):
-            np.testing.assert_array_equal(best(counts, values, limit),
-                                          best(counts[kept], values[kept], limit))
+            np.testing.assert_allclose(best(counts[kept], lines[kept], limit),
+                                       best(counts, lines, limit), rtol=0, atol=1e-12)
 
 
 class TestTheCommittedCatalog:
@@ -103,7 +121,7 @@ class TestTheCommittedCatalog:
         assert (np.diff(catalog.values, axis=1) >= 0.0).all()
         assert catalog.values.max() == 1.0
 
-    @pytest.mark.parametrize("column", (0, 6, 19))
+    @pytest.mark.parametrize("column", (0, 12, 27))
     def test_each_value_is_the_reception_models(self, column):
         catalog = load()
         dish = catalog.dishes[column]
@@ -118,15 +136,22 @@ class TestTheCommittedCatalog:
 
 
 class TestTheInterpolationBetweenDishes:
+    """The MILP interpolates the value linearly between two dish sizes."""
 
-    @pytest.mark.parametrize("limit", (1, 2, 3))
-    def test_it_misrates_the_best_formation_by_less_than_one_percent(self, limit):
-        """Between two dish sizes the MILP reads the value off a straight line."""
+    @pytest.mark.parametrize("limit, error, loss", ((1, 0.015, 0.018),
+                                                    (2, 0.002, 0.004),
+                                                    (3, 0.001, 0.003)))
+    def test_the_best_formation_is_misrated_by_no_more_than_the_formulation_says(
+            self, limit, error, loss):
         catalog = load()
-        allowed = np.flatnonzero(catalog.counts <= limit)
-        # Steepest up to 0.6 m; beyond it the best values have leveled off.
-        for dish in np.arange(0.3, 0.6, 0.005):
-            line = np.array([np.interp(dish, catalog.dishes, catalog.values[i]) for i in allowed])
-            chosen = catalog.formations[allowed[line.argmax()]]
-            exact = value_factor(received(chosen, dish, P), WEIGHTS, P)
-            assert abs(line.max() - exact) < 0.01, (dish, chosen)
+        formations = [f for f in catalog.formations if 1 <= f.n <= limit]
+        allowed = (catalog.counts >= 1) & (catalog.counts <= limit)
+        # A small step, because the value is a step function of the dish. The value levels off
+        # above 0.65 m.
+        dishes = np.arange(0.3, 0.65, 0.0005)
+        lines = np.array([np.interp(dishes, catalog.dishes, v) for v in catalog.values[allowed]])
+        exact = np.array([[value_factor(receives(dish, needed), WEIGHTS, P) for dish in dishes]
+                          for needed in (smallest_dish(f, P) for f in formations)])
+        chosen = lines.argmax(axis=0), np.arange(len(dishes))
+        assert np.abs(lines[chosen] - exact[chosen]).max() < error
+        assert (exact.max(axis=0) - exact[chosen]).max() < loss

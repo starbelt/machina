@@ -1,4 +1,4 @@
-"""The flyby fleet example's reception model, against closed forms and the season replay."""
+"""Tests of the flyby fleet reception model against closed forms and the season replay."""
 
 import csv
 import math
@@ -28,7 +28,7 @@ SCANS = scans_per_orbit(P)
 WEIGHTS = load_fire_timing(SCANS)
 X = 2.0 * math.pi * np.arange(SCANS) / SCANS
 
-# A spread of shapes: centered, offset, tilted cross-track motion, several flybys.
+# Formations: centered, offset, out-of-phase cross-track motion, several flybys.
 SHAPES = (
     Formation(1, 10010.0, 10010.0),
     Formation(2, 10010.0, 10010.0, rho_lam=10000.0, x0=1.3),
@@ -37,7 +37,7 @@ SHAPES = (
 
 
 def recursive_waits(s, T_refresh):
-    """The report's recursion, written as it is stated and run twice around the cycle."""
+    """The recursion for w_j in reception.py, evaluated twice around the cycle."""
     w = np.zeros(len(s))
     for _ in range(2):
         for j in range(len(s) - 1, -1, -1):
@@ -69,7 +69,7 @@ class TestTheRelativeOrbit:
     def test_flybys_are_spread_evenly_unless_a_spacing_is_given(self):
         assert Formation(4).step == pytest.approx(math.pi / 2)
         assert Formation(2, spacing=math.pi / 2).step == pytest.approx(math.pi / 2)
-        # The second flyby of a pair is where a lone flyby that much further along would be.
+        # The second flyby of a pair is at the position of a single flyby with x0 + spacing.
         pair = positions(Formation(2, 9e3, 8e3, x0=1.0, spacing=math.pi / 2), P)
         alone = positions(Formation(1, 9e3, 8e3, x0=1.0 + math.pi / 2), P)
         np.testing.assert_allclose(pair[1], alone[0], atol=1e-6)
@@ -114,7 +114,7 @@ class TestTheWait:
 
     def test_a_small_cycle_by_hand(self):
         s = [False, True, False, False, True, False]
-        # Scan 5 waits into the next cycle: scan 0 is missed too, scan 1 is received.
+        # The wait of scan 5 ends in the next cycle: scan 0 is missed and scan 1 is received.
         np.testing.assert_array_equal(waits(s, 300.0), [300, 0, 600, 300, 0, 600])
 
     @pytest.mark.parametrize("formation", SHAPES)
@@ -139,14 +139,14 @@ class TestTheValueFactor:
         import machina.swapc  # noqa: F401  (registers the factory)
         from machina.library import registry
         G = registry.get("cost.loglogistic_goodput")(q=P.q, tau=P.tau).function
-        # One fire, starting two missed scans before the next one received.
+        # One fire, two scans before the next received scan.
         s = np.array([False, False, True])
         expected = float(G(P.L_fix + 2.0 * P.T_refresh)) / float(G(P.L_fix))
         np.testing.assert_allclose(value_factor(s, np.array([1.0, 0.0, 0.0]), P), expected,
                                    rtol=1e-12)
 
     def test_it_averages_the_curve_and_not_the_wait(self):
-        # The interim report's g(mean wait) reads this formation at 0.07.
+        # G at the mean wait gives 0.07 for this formation.
         s = received(Formation(1, 10010.0, 10010.0), 0.5, P)
         mean = P.L_fix + waits(s, P.T_refresh).mean()
         of_the_mean = (1 + (P.L_fix / P.tau) ** P.q) / (1 + (mean / P.tau) ** P.q)
@@ -163,7 +163,7 @@ class TestTheValueFactor:
 
 
 class TestAgainstTheSeasonReplay:
-    """Seven full replays of the 2025 season with the same scans withheld."""
+    """Seven replays of the 2025 season with the same scans withheld."""
 
     def formula(self):
         return [value_factor(received(formation_of(c), float(c["dish_m"]), P), WEIGHTS, P)
@@ -174,7 +174,7 @@ class TestAgainstTheSeasonReplay:
         assert list(np.argsort(self.formula())) == list(np.argsort(replay))
 
     def test_the_formula_never_reads_above_the_replay(self):
-        # It ignores the fires caught by a window that is held through an outage.
+        # The formula omits fires detected from a window that is held through an outage.
         for case, value in zip(replay_cases(), self.formula()):
             assert value < float(case["replay_share"]), case["case"]
 

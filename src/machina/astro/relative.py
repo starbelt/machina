@@ -263,7 +263,7 @@ def make_synodic_period(*, mu: float) -> FunctionDescriptor:
     Numerics
     --------
     ``|n_1 - n_2|`` is floored at ``TINY``, so equal radii return
-    ``2 pi / TINY ~ 6e32 s`` (~1/TINY): "never", not a division by zero.
+    ``2 pi / TINY ~ 6e32 s`` instead of a division by zero.
     :func:`ring_pass_interval` and :func:`ring_size_for_interval` refuse any
     ``T_syn >= 1e30 s`` as that value. Both radii must be positive. They are
     function inputs (possibly symbolic), so the factory cannot check them: a
@@ -295,8 +295,8 @@ def make_formation_to_rtn(*, n: int) -> FunctionDescriptor:
     orbit, in the chief's RTN frame. The orbit is period-matched
     (delta a = 0), so it repeats once per chief orbit.
 
-    It is ``transform.roe_to_rtn`` written in the shape of the orbit instead of
-    its elements. The lengths are ``a`` times those deltas, so ``a`` drops out::
+    The map is ``transform.roe_to_rtn`` with these inputs in place of the
+    relative elements, so ``a`` is not needed::
 
         rho_e   = a |de|                    radial amplitude; along-track is twice it
         rho_i   = a |di|                    cross-track amplitude
@@ -339,7 +339,7 @@ def make_formation_to_rtn(*, n: int) -> FunctionDescriptor:
     inputs = [ca.SX.sym(name) for name in names]
     rho_e, rho_i, psi, rho_lam, x, spacing = inputs
 
-    # a = 1: the elements then carry the lengths themselves.
+    # With a = 1 the relative elements are the lengths.
     to_rtn = make_roe_to_rtn(a=1.0).function
     roe = ca.vertcat(rho_lam, rho_e, 0, rho_i * ca.cos(psi), -rho_i * ca.sin(psi))
     r_rtn = ca.horzcat(*[to_rtn(roe, x + m * spacing) for m in range(n)])
@@ -353,8 +353,8 @@ def make_formation_to_rtn(*, n: int) -> FunctionDescriptor:
 # Plain helpers
 # ---------------------------------------------------------------------------
 
-# util.synodic_period returns 2 pi / TINY ~ 6e32 s for equal radii; anything this
-# long is that sentinel, not a period.
+# util.synodic_period returns 2 pi / TINY ~ 6e32 s for equal radii. A value of this
+# length or more is treated as that sentinel.
 _T_SYN_NEVER = 1e30
 
 # Largest ring size ring_size_for_interval returns. Below 2**50 consecutive sizes

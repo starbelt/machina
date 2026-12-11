@@ -2,35 +2,24 @@
 The signal registry: every quantity that crosses a component boundary,
 declared once with a shape, an SI unit, a frame and an aggregation policy.
 
-Adopted from icarus-dynamics ``model/signals.py``, which exists because its
-predecessor carried a hardcoded name-to-shape dict and checked nothing. Three
-silent bugs lived in that gap: a ``(1, 1)`` standing in for a ``(3, 3)`` is
-only an error if something knows a ``(3, 3)`` belonged.
-
-One declaration carries four things, and each closes a specific hole:
+Adapted from icarus-dynamics ``model/signals.py``.
 
 ==============  ==========================================================
-``shape``       a ``build()`` that produces the wrong shape fails at build
+``shape``       checked against every built output
 ``unit``        SI only, mandatory (see :mod:`machina.units`)
-``frame``       a validated name from the frame registry
-``aggregation`` what it means for two components to produce the same name
+``frame``       a name from the frame registry
+``aggregation`` whether several components may produce the signal
 ==============  ==========================================================
 
-``SUM`` is for forces, moments and budgets: physics adds, and any number of
-producers contribute. An unproduced ``SUM`` signal is zero, which is the
-identity of addition and what makes a reduced model expressible. ``UNIQUE``
-is for states and owned outputs: exactly one producer, and an unproduced one
-is an error, because there is no identity to fall back on.
+``SUM`` is for forces, moments and budgets: the signal is the sum over its
+producers, and zero without a producer. ``UNIQUE`` is for states and owned
+outputs: the signal has one producer, and no producer is an error.
 
-Two things differ from icarus. ``Frame`` is an extensible registry rather
-than a closed enum -- the core declares ``none``, :mod:`machina.rigid`
-declares ``ned`` and ``frd``, and an astro pack will declare ``eci`` and
-friends. And the registry is a class with ``snapshot``/``restore``/``clear``,
-so tests and packs can be isolated from each other.
+The core declares the frame ``none``, :mod:`machina.rigid` declares ``ned``
+and ``frd``, and :mod:`machina.astro` declares ``eci``, ``ecef`` and ``lvlh``.
 
-**Declaration order is an ABI.** Vector layouts are the registry walk
-filtered, so appending a signal is safe and inserting one shifts every offset
-below it.
+Declaration order is an ABI: it sets the vector layouts. Append a signal to
+the end; inserting one shifts every offset below it.
 """
 
 from dataclasses import dataclass
@@ -59,10 +48,8 @@ class Aggregation(Enum):
 class Frame:
     """A reference frame a vector signal can be expressed in.
 
-    A registry entry rather than an enum member, so a domain pack can add its
-    own frames without editing the core. ``family`` groups related frames
-    (inertial, body, earth-fixed) for documentation only -- nothing in the
-    model layer interprets it.
+    ``family`` groups related frames (inertial, body, earth-fixed) for
+    documentation only.
     """
 
     name: str
@@ -181,7 +168,7 @@ class SignalRegistry:
         return declared
 
     def get(self, name: str) -> Signal:
-        """The declaration, or an error naming what to do about it."""
+        """The declaration of ``name``."""
         try:
             return self._signals[name]
         except KeyError:

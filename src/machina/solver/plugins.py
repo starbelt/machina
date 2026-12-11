@@ -1,11 +1,9 @@
 """
-Per-plugin knowledge for ``SolverBackend``: default options, quiet options,
+Per-plugin data for ``SolverBackend``: default options, quiet options,
 warm-start options and integer support.
 
-Plugins do not share an option vocabulary. IPOPT options live under
-``ipopt.``, bonmin's under ``bonmin.``, and handing one plugin another's
-prefix is a hard CasADi error ("Unknown option: ipopt"). Everything that is
-plugin-specific is kept here so that ``backend.py`` stays plugin-agnostic.
+Option names have a plugin prefix: ``ipopt.``, ``bonmin.``. An option with
+another plugin's prefix is a CasADi error ("Unknown option: ipopt").
 
 Option precedence, lowest to highest::
 
@@ -30,17 +28,17 @@ class PluginSpec:
     warm_start: dict = field(default_factory=dict)
     supports_discrete: bool = False
     # True for a plugin that solves linear problems only. CasADi loads it through
-    # ``qpsol``, which linearizes a nonlinear problem without saying so, hence the
+    # ``qpsol``, which linearizes a nonlinear problem without a warning, so the
     # backend checks the problem first.
     linear_only: bool = False
     # True when the plugin calls CasADi's ``iteration_callback`` once per
-    # iteration, which ``build(record=True)`` relies on. Measured: IPOPT and
-    # sqpmethod do; bonmin and fatrop accept the option and never call it. A
-    # plugin that has not been measured stays False.
+    # iteration, which ``build(record=True)`` requires. IPOPT and sqpmethod do.
+    # bonmin and fatrop accept the option but do not call it. False for a plugin
+    # that has not been tested.
     iteration_callback: bool = False
-    # The option holding the tolerance the plugin's per-iterate convergence
-    # measures are compared with (IPOPT's ``tol`` for ``inf_pr`` and
-    # ``inf_du``); empty when the plugin has no such single number.
+    # The option holding the tolerance for the plugin's per-iterate convergence
+    # measures (IPOPT's ``tol`` for ``inf_pr`` and ``inf_du``). Empty if the
+    # plugin has none.
     tolerance_option: str = ''
 
     @property
@@ -55,8 +53,6 @@ _QRQP_QUIET = {'print_iter': False, 'print_header': False, 'print_info': False}
 _SPECS: dict[str, PluginSpec] = {
     'ipopt': PluginSpec(
         name='ipopt',
-        # Unchanged from the April 2026 backend so existing problems behave
-        # identically.
         defaults={
             'print_time':          True,
             'ipopt.tol':           1e-8,

@@ -1,11 +1,11 @@
 """
-The example's input tables, read and checked.
+Read and check the input tables of the flyby fleet example.
 
-params.csv                 one number per row, with provenance (machina params format)
-data/operating_points.csv  the detectors and boards a flyby can carry
-data/fire_timing.csv       when the fires of the 2025 season start, along the relative orbit
+params.csv                 scalar parameters with provenance (machina params format)
+data/operating_points.csv  operating points: detectors and boards
+data/fire_timing.csv       share of the 2025 season value by the scan in which a fire starts
 
-Everything is SI. Provenance codes: D documented, P physics, E estimate, A assumption, M measured.
+Units are SI. Provenance codes: D documented, P physics, E estimate, A assumption, M measured.
 """
 
 import csv
@@ -30,17 +30,17 @@ def load_params(path: Path = HERE / "params.csv") -> SimpleNamespace:
 
 
 def power_mass_per_watt(p) -> float:
-    """Solar array and battery mass that one watt of constant load costs [kg/W].
+    """Solar array and battery mass per watt of constant load [kg/W].
 
-    The array's cycle-average output covers the load and the battery carries it through the
-    longest eclipse: ``sigma_A / kappa + sigma_B T_eclipse / (DoD eta_b)``.
+    The cycle-average power of the array equals the load. The battery supplies the load during
+    the longest eclipse: ``sigma_A / kappa + sigma_B T_eclipse / (DoD eta_b)``.
     """
     return p.sigma_A / p.kappa + p.sigma_B * p.T_eclipse / (p.DoD * p.eta_b)
 
 
 @dataclass(frozen=True)
 class OperatingPoint:
-    """One detector on one board. Every flyby of a fleet carries the same one."""
+    """One detector on one board. All flybys of a fleet carry the same one."""
 
     name: str
     detector: str
@@ -52,12 +52,12 @@ class OperatingPoint:
     module_mass: float   # [kg] board, carrier and housing
 
     def added_mass(self, p) -> float:
-        """Board plus the array and battery that power it [kg]."""
+        """Mass of the board and of the array and battery that power it [kg]."""
         return self.module_mass + power_mass_per_watt(p) * self.power
 
 
 def load_operating_points(p, path: Path = DATA / "operating_points.csv") -> tuple:
-    """Every operating point, in file order. One that misses the scan cadence is refused."""
+    """All operating points, in file order. A detection time above ``T_refresh`` is an error."""
     points = []
     with open(path, newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
@@ -75,7 +75,7 @@ def load_operating_points(p, path: Path = DATA / "operating_points.csv") -> tupl
 
 
 def load_fire_timing(scans: int, path: Path = DATA / "fire_timing.csv") -> np.ndarray:
-    """Share of the season's value whose fires start in each scan; sums to 1."""
+    """Share of the season value from fires that start in each scan, ``(scans,)``; sums to 1."""
     with open(path, newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     if [int(row["scan"]) for row in rows] != list(range(scans)):

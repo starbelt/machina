@@ -165,10 +165,8 @@ class SolverBackend:
     Thin, domain-agnostic wrapper around CasADi's ``nlpsol`` interface, and
     around ``qpsol`` for a plugin that solves linear problems only (HiGHS).
 
-    This class owns all CasADi symbolic state and manages the mapping between
-    named variables and their positions in the flat global decision vector.
-    It knows nothing about orbital mechanics, mission design, or problem
-    structure — that knowledge lives in the components above it.
+    This class holds all CasADi symbolic state and the mapping between named
+    variables and their positions in the flat global decision vector.
 
     NLP form
     --------
@@ -204,15 +202,14 @@ class SolverBackend:
     variable or constraint is registered with ``scale != 1`` the solver works
     on ``x / scale`` and ``g / scale`` internally; bounds, guesses, results and
     multipliers are converted at the boundary. With every scale equal to 1 the
-    assembled NLP is exactly the unscaled one.
+    assembled NLP is the unscaled one.
 
-    Design note — ``nlpsol`` vs ``Opti``
-    -------------------------------------
-    CasADi's ``Opti`` interface is convenient but owns variable indexing
-    internally, making it hard to inspect or control decision vector layout.
-    ``nlpsol`` gives this framework explicit control over the global vector
-    structure, which is essential for interleaved state/control ordering in
-    trajectory problems and for clean result extraction by name.
+    ``nlpsol`` and ``Opti``
+    -----------------------
+    CasADi's ``Opti`` interface manages variable indexing internally.
+    ``nlpsol`` is used because it gives control of the layout of the decision
+    vector, for interleaved state/control ordering in trajectory problems and
+    for result extraction by name.
     """
 
     def __init__(self, solver: str = 'ipopt', solver_opts: dict = None, *,
@@ -327,14 +324,12 @@ class SolverBackend:
                            length ``rows*cols``.
             ub:            Upper bound. Same rules as lb.
             initial_guess: Starting point for the solver. Same rules as lb.
-                           A good initial guess is important for convergence on
-                           nonlinear problems; zero is used when nothing better
-                           is known.
+                           Convergence on a nonlinear problem can depend on it.
             discrete:      ``True`` (or a per-element bool array) marks integer
                            elements. See ``build(discrete_mode=...)``.
             scale:         Nominal magnitude, > 0. The solver works on
-                           ``x / scale``; everything the caller sees stays in
-                           physical units. Must be 1 for discrete elements.
+                           ``x / scale``; the caller works in physical
+                           units. Must be 1 for discrete elements.
             unit, doc, provenance, source, component, frame:
                            Metadata carried on the public record for reports
                            and debugging. Not used by the solver.
@@ -400,9 +395,7 @@ class SolverBackend:
         Parameters appear in the objective and constraints but are not optimized.
         Their values can be stored here (``value=``), changed later with
         ``set_parameter()``, or supplied per call through ``solve(p_val=...)``,
-        so the same built solver can be re-solved with different problem data
-        without rebuilding — critical for parametric sweeps or MPC-style
-        re-planning.
+        so one built solver can be solved again with different data.
 
         Args:
             name:  Unique name. Must not already exist in the variable/parameter
@@ -416,8 +409,7 @@ class SolverBackend:
                    Metadata carried on the public record.
 
         Returns:
-            MX symbolic parameter — use this in objective and constraint
-            expressions exactly like a variable symbol.
+            MX symbolic parameter, for objective and constraint expressions.
         """
         self._check_unlocked('add_parameter')
         self._check_new_name(name, 'Parameter')
@@ -468,8 +460,8 @@ class SolverBackend:
                    (``result.constraint(name)``). Unique among constraints when
                    given; ``None`` gets ``g<index>``. Constraint names do NOT
                    enter the variable/parameter namespace.
-            scale: Nominal magnitude, > 0 (scalar or per row). The solver sees
-                   ``expr / scale``; values and multipliers are reported in
+            scale: Nominal magnitude, > 0 (scalar or per row). The solver works
+                   on ``expr / scale``; values and multipliers are reported in
                    physical units.
             doc, component: Metadata carried on the public record.
         """
@@ -522,9 +514,7 @@ class SolverBackend:
         Add a scalar cost term to the objective.
 
         All terms are accumulated into a single objective
-        ``f = sum(weight_i * term_i)``. CasADi builds this as one symbolic
-        expression, so the solver sees the full combined objective and can
-        compute exact gradients across all terms.
+        ``f = sum(weight_i * term_i)``, one symbolic expression.
 
         Args:
             expr:   Scalar MX expression (shape must be (1, 1)).
@@ -822,7 +812,7 @@ class SolverBackend:
     def _require_agreement(self, f: float, g: np.ndarray, costs: dict, g_eval: np.ndarray,
                            sg: np.ndarray) -> None:
         """
-        Refuse a linear solve whose solution is not what the problem says it is.
+        Refuse a linear solve whose values differ from the problem at the solution.
 
         A step function (``floor``, ``sign``, an ``if_else`` between constants) has a
         zero derivative, so ``_require_linear`` takes it for a constant, and so does
@@ -969,12 +959,12 @@ class SolverBackend:
                         by name wherever name and shape match, so a result
                         from a differently shaped problem still helps; duals
                         are taken only when the layout is identical. Explicit
-                        ``x0`` / ``lam_*`` arguments win over it.
+                        ``x0`` / ``lam_*`` arguments take precedence.
 
         Supplying duals switches the call to a second ``nlpsol`` object that
         carries the plugin's warm-start options (for IPOPT,
-        ``warm_start_init_point`` and friends). It is created on first use;
-        cold solves never touch it. Everything is in physical units.
+        ``warm_start_init_point`` and others). It is created on first use. Cold
+        solves do not use it. Everything is in physical units.
 
         Returns:
             ``SolutionResult`` with all solution fields populated and all
@@ -1068,7 +1058,7 @@ class SolverBackend:
             if 'discrete' in self._extra_opts:
                 # HiGHS reports zero multipliers for an integer solve.
                 lam_x, lam_g = np.full_like(lam_x, np.nan), np.full_like(lam_g, np.nan)
-                # Its bound leaves out the constant part of the objective.
+                # The HiGHS bound omits the constant part of the objective.
                 constant = sum(self._evaluate(np.zeros(self._n_x), p_flat)[1].values())
                 mip_bound = float(solver_stats['mip_dual_bound']) + constant
                 mip_gap = (abs(f_opt - mip_bound) / max(abs(f_opt), 1e-10)
@@ -1371,8 +1361,7 @@ class SolverBackend:
         Raises:
             RuntimeError: If ``solve()`` has not been called yet. CasADi's
                           ``stats()`` returns stale or empty data before any
-                          solve has run; this guard surfaces that as an explicit
-                          error rather than silent incorrect output.
+                          solve has run.
         """
         if not self._solved:
             raise RuntimeError("No solve has been run yet. Call solve() before stats().")
