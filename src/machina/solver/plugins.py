@@ -2,7 +2,7 @@
 Per-plugin knowledge for ``SolverBackend``: default options, quiet options,
 warm-start options and integer support.
 
-``nlpsol`` plugins do not share an option vocabulary. IPOPT options live under
+Plugins do not share an option vocabulary. IPOPT options live under
 ``ipopt.``, bonmin's under ``bonmin.``, and handing one plugin another's
 prefix is a hard CasADi error ("Unknown option: ipopt"). Everything that is
 plugin-specific is kept here so that ``backend.py`` stays plugin-agnostic.
@@ -29,7 +29,11 @@ class PluginSpec:
     # nlpsol construction, which is why the backend keeps a second solver.
     warm_start: dict = field(default_factory=dict)
     supports_discrete: bool = False
-    # True when the plugin calls nlpsol's ``iteration_callback`` once per
+    # True for a plugin that solves linear problems only. CasADi loads it through
+    # ``qpsol``, which linearizes a nonlinear problem without saying so, hence the
+    # backend checks the problem first.
+    linear_only: bool = False
+    # True when the plugin calls CasADi's ``iteration_callback`` once per
     # iteration, which ``build(record=True)`` relies on. Measured: IPOPT and
     # sqpmethod do; bonmin and fatrop accept the option and never call it. A
     # plugin that has not been measured stays False.
@@ -111,6 +115,14 @@ _SPECS: dict[str, PluginSpec] = {
         name='fatrop',
         quiet={'print_time': False, 'fatrop.print_level': 0},
     ),
+    'highs': PluginSpec(
+        name='highs',
+        # CasADi's default raises on an infeasible problem.
+        defaults={'error_on_fail': False},
+        quiet={'print_time': False, 'highs.output_flag': False},
+        supports_discrete=True,
+        linear_only=True,
+    ),
     'knitro': PluginSpec(name='knitro', supports_discrete=True),
     'snopt': PluginSpec(name='snopt'),
 }
@@ -129,13 +141,19 @@ def known_plugins() -> list[str]:
 
 def require_available(name: str) -> None:
     """Raise ``SolverError`` if the plugin is not compiled into this CasADi."""
-    if ca.has_nlpsol(name):
+    if ca.has_conic(name) if spec_for(name).linear_only else ca.has_nlpsol(name):
         return
     raise SolverError(
-        f"nlpsol plugin '{name}' is not available in this CasADi build "
+        f"Solver plugin '{name}' is not available in this CasADi build "
         f"({ca.__version__}). Pass one of the available plugins to "
         f"SolverBackend(solver=...), e.g. 'ipopt'."
     )
+
+
+def create(spec: PluginSpec, label: str, nlp: dict, opts: dict) -> ca.Function:
+    """The CasADi solver of ``nlp``."""
+    make = ca.qpsol if spec.linear_only else ca.nlpsol
+    return make(label, spec.name, nlp, opts)
 
 
 def _normalise(opts: dict | None, spec: PluginSpec) -> dict:
@@ -184,7 +202,7 @@ def _merge_into(base: dict, layer: dict) -> None:
 
 def merge_options(spec: PluginSpec, *, verbose: bool, solver_opts: dict | None,
                   build_opts: dict | None, warm: bool = False) -> dict:
-    """Assemble the option dict handed to ``ca.nlpsol`` (see module docstring)."""
+    """Assemble the option dict handed to CasADi (see module docstring)."""
     check_foreign_prefix(solver_opts, spec, 'solver_opts')
     check_foreign_prefix(build_opts, spec, 'build(opts)')
 

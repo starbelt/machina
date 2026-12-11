@@ -46,6 +46,7 @@ addopts = "-q --tb=short"
 markers = [
     "requires_casadi: test needs CasADi installed",
     "requires_bonmin: test needs the bonmin nlpsol plugin",
+    "requires_highs: test needs the HiGHS conic plugin",
     "requires_networkx: test needs networkx (viz extra)",
 ]
 

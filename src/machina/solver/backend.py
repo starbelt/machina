@@ -162,7 +162,8 @@ class _Cost:
 
 class SolverBackend:
     """
-    Thin, domain-agnostic wrapper around CasADi's ``nlpsol`` interface.
+    Thin, domain-agnostic wrapper around CasADi's ``nlpsol`` interface, and
+    around ``qpsol`` for a plugin that solves linear problems only (HiGHS).
 
     This class owns all CasADi symbolic state and manages the mapping between
     named variables and their positions in the flat global decision vector.
@@ -221,9 +222,10 @@ class SolverBackend:
 
         Args:
             solver:       CasADi solver plugin name. Default is ``'ipopt'``.
-                          Others: ``'bonmin'`` (mixed-integer), ``'sqpmethod'``,
-                          ``'fatrop'``. Per-plugin defaults live in
-                          ``machina.solver.plugins``.
+                          Others: ``'highs'`` (linear, mixed-integer),
+                          ``'bonmin'`` (nonlinear, mixed-integer),
+                          ``'sqpmethod'``, ``'fatrop'``. Per-plugin defaults
+                          live in ``machina.solver.plugins``.
             solver_opts:  Solver options passed through to CasADi. Accepts flat
                           dot-notation (``{'ipopt.tol': 1e-8}``) or nested
                           dicts (``{'ipopt': {'tol': 1e-8}}``). Merged on top
@@ -594,8 +596,8 @@ class SolverBackend:
             discrete_mode: What to do with variables registered
                            ``discrete=True``. ``'native'`` hands the per-element
                            integrality flags to the plugin, which must have
-                           integer support (bonmin); any other plugin raises
-                           ``SolverError``. ``'relax'`` solves them as
+                           integer support (highs, bonmin); any other plugin
+                           raises ``SolverError``. ``'relax'`` solves them as
                            continuous and lists their names in
                            ``result.relaxed_discrete``.
             record:        Keep every point the solver visits. Each result
@@ -608,14 +610,15 @@ class SolverBackend:
                            ``SolverError``.
 
         Returns:
-            The ``ca.nlpsol`` Function object.
+            The CasADi solver Function.
 
         Raises:
             RuntimeError: If no variables have been registered, or if
                           ``build()`` has already been called on this instance
                           (use ``rebuild()``).
             SolverError:  Plugin unavailable, option with a foreign plugin
-                          prefix, or discrete variables without integer support.
+                          prefix, discrete variables without integer support,
+                          or a nonlinear problem given to a linear plugin.
 
         Note on ``expand``:
             Setting ``expand=True`` (via opts) converts the MX graph to SX at
@@ -739,10 +742,14 @@ class SolverBackend:
                     f"Variables {list(discrete_names)} are discrete but the "
                     f"'{spec.name}' plugin has no integer support. Use "
                     "SolverBackend(solver='bonmin') (or rebuild(solver='bonmin')), "
-                    "or build(discrete_mode='relax') to solve them as continuous."
+                    "solver='highs' if the problem is linear, or "
+                    "build(discrete_mode='relax') to solve them as continuous."
                 )
             else:
                 extra['discrete'] = [bool(b) for b in flags]
+
+        if spec.linear_only:
+            self._require_linear(spec.name)
 
         recorder = None
         if record:
@@ -763,7 +770,7 @@ class SolverBackend:
         )
         merged.update(extra)
 
-        self._solver = ca.nlpsol('solver', self.solver_name, nlp, merged)
+        self._solver = plugins.create(spec, 'solver', nlp, merged)
         self._warm_solver = None
         self._last_solver = self._solver
         self._nlp = nlp
@@ -785,9 +792,56 @@ class SolverBackend:
                 build_opts=self._build_opts, warm=True,
             )
             merged.update(self._extra_opts)
-            self._warm_solver = ca.nlpsol('solver_warm', self.solver_name,
-                                          self._nlp, merged)
+            self._warm_solver = plugins.create(spec, 'solver_warm', self._nlp, merged)
         return self._warm_solver
+
+    def _require_linear(self, plugin: str) -> None:
+        """Refuse a problem that is not linear in its variables, naming what is not."""
+        fn = self._evaluator()
+        try:
+            # Expanded: a function of variables and parameters called from MX looks
+            # nonlinear in the variables even when it is not.
+            fn = fn.expand()
+            inputs = fn.sx_in()
+        except RuntimeError:
+            inputs = fn.mx_in()     # something in it has no SX form, such as a Callback
+        x = inputs[0]
+        g, terms = fn(*inputs)
+        rows = np.array(ca.which_depends(g, x, 2, True), dtype=bool)
+        costs = ca.which_depends(terms, x, 2, True)
+        named = ([f"cost '{name}'" for name, bad in zip(self._costs, costs) if bad]
+                 + [f"constraint '{c.name}'" for c in self._cons.values()
+                    if rows[c.start:c.stop].any()])
+        if named:
+            raise SolverError(
+                f"The '{plugin}' plugin solves linear problems only, and these are not linear "
+                f"in the variables: {', '.join(named)}. Rewrite them, or use "
+                f"SolverBackend(solver='ipopt'), or 'bonmin' with discrete variables."
+            )
+
+    def _require_agreement(self, f: float, g: np.ndarray, costs: dict, g_eval: np.ndarray,
+                           sg: np.ndarray) -> None:
+        """
+        Refuse a linear solve whose solution is not what the problem says it is.
+
+        A step function (``floor``, ``sign``, an ``if_else`` between constants) has a
+        zero derivative, so ``_require_linear`` takes it for a constant, and so does
+        the solver.
+        """
+        def differs(a, b):
+            return np.abs(a - b) > 1e-6 * np.maximum(1.0, np.abs(b))
+
+        rows = differs(g / sg, g_eval / sg)
+        named = [f"constraint '{c.name}'" for c in self._cons.values()
+                 if rows[c.start:c.stop].any()]
+        if differs(f, sum(costs.values())):
+            named.insert(0, "the objective")
+        if named:
+            raise SolverError(
+                f"The '{self.solver_name}' plugin solved a linear copy of the problem that "
+                f"differs from it at the solution, in {', '.join(named)}. The likely cause is "
+                f"a step function (floor, sign, if_else); use a discrete variable instead."
+            )
 
     # -------------------------------------------------------------------------
     # Editable data: bounds, guesses, parameter values
@@ -1007,7 +1061,20 @@ class SolverBackend:
         if self._n_g and not np.isfinite(g_flat).all():
             g_flat = g_eval
 
-        if self._scaled:
+        mip_bound = mip_gap = None
+        if plugins.spec_for(self.solver_name).linear_only:
+            if np.isfinite(f_opt):      # inf when no solution was found
+                self._require_agreement(f_opt, g_flat, cost_values, g_eval, sg)
+            if 'discrete' in self._extra_opts:
+                # HiGHS reports zero multipliers for an integer solve.
+                lam_x, lam_g = np.full_like(lam_x, np.nan), np.full_like(lam_g, np.nan)
+                # Its bound leaves out the constant part of the objective.
+                constant = sum(self._evaluate(np.zeros(self._n_x), p_flat)[1].values())
+                mip_bound = float(solver_stats['mip_dual_bound']) + constant
+                mip_gap = (abs(f_opt - mip_bound) / max(abs(f_opt), 1e-10)
+                           if np.isfinite(f_opt) else np.inf)
+
+        if self._scaled or mip_bound is not None:
             raw_sol = dict(sol)
             raw_sol.update(x=ca.DM(x_flat), g=ca.DM(g_flat),
                            lam_x=ca.DM(lam_x), lam_g=ca.DM(lam_g))
@@ -1039,7 +1106,8 @@ class SolverBackend:
             plugin=self.solver_name,
             p_opt=p_by_name,
             relaxed_discrete=self._relaxed,
-            iterations=None if iterations is None else int(iterations),
+            # HiGHS reports -1.
+            iterations=None if iterations is None or iterations < 0 else int(iterations),
             t_wall=t_wall,
             warm_started=solver is not self._solver,
             cost_terms=cost_values,
@@ -1049,6 +1117,8 @@ class SolverBackend:
             p_layout=self._layout(self._params),
             g_layout=self._layout(self._cons),
             iterates=iterates,
+            mip_bound=mip_bound,
+            mip_gap=mip_gap,
         )
 
     def _iterate_log(self, sx: np.ndarray, sg: np.ndarray, solver_stats: dict) -> IterateLog:
@@ -1095,16 +1165,20 @@ class SolverBackend:
             plugin=self.solver_name,
         )
 
-    def _evaluate(self, x_flat: np.ndarray, p_flat: np.ndarray) -> tuple[np.ndarray, dict]:
-        """Constraint vector and per-term cost values at a point, physical units."""
+    def _evaluator(self) -> ca.Function:
+        """``(x[, p]) -> (g, weighted cost terms)``, physical units."""
         if self._eval_fn is None:
             w, p, g = self._physical_nlp()
             terms = (ca.vertcat(*[self._weighted(c) for c in self._costs.values()])
                      if self._costs else ca.MX(0, 1))
             args = [w] if p is None else [w, p]
             self._eval_fn = ca.Function('machina_eval', args, [g, terms])
+        return self._eval_fn
+
+    def _evaluate(self, x_flat: np.ndarray, p_flat: np.ndarray) -> tuple[np.ndarray, dict]:
+        """Constraint vector and per-term cost values at a point, physical units."""
         args = [x_flat] if not self._params else [x_flat, p_flat]
-        g_val, term_val = self._eval_fn(*args)
+        g_val, term_val = self._evaluator()(*args)
         values = np.asarray(term_val).flatten()
         costs = {name: float(v) for name, v in zip(self._costs, values)}
         return np.asarray(g_val).flatten(), costs
@@ -1247,7 +1321,7 @@ class SolverBackend:
         return self._warm_solver is not None
 
     def nlp_function(self) -> ca.Function:
-        """The built ``nlpsol`` Function (the cold solver)."""
+        """The built CasADi solver Function (the cold solver)."""
         if not self._built:
             raise RuntimeError("Call build() before nlp_function().")
         return self._solver

@@ -2,6 +2,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .errors import SolverError
+
 
 @dataclass(frozen=True, eq=False)
 class ConstraintValue:
@@ -164,8 +166,8 @@ class SolutionResult:
     or constraint is active at the solution. These are the warm-start seeds
     for a subsequent solve on a nearby problem (``solve(warm_start=result)``).
     Use ``constraint(name)`` and ``bound_multiplier(name)`` for named access.
-    Mixed-integer plugins (bonmin) return NaN multipliers: duals are not defined
-    for an integer solve. ``g_opt`` is still populated.
+    A mixed-integer solve (bonmin, highs) returns NaN multipliers: duals are not
+    defined for it. ``g_opt`` is still populated.
 
     ``lam_p`` is CasADi's multiplier on the parameter vector. With CasADi's
     Lagrangian convention it equals **minus** the sensitivity of the optimal
@@ -259,6 +261,14 @@ class SolutionResult:
     # build(record=True); None otherwise.
     iterates: IterateLog | None = None
 
+    # For a mixed-integer solve with HiGHS, None otherwise. ``mip_bound`` is a
+    # proven bound: no solution has a lower objective. ``mip_gap`` is how far f_opt
+    # is above it, relative to |f_opt|: 0 at a proven optimum, inf when no solution
+    # was found. A solve stopped by a limit has success False, and a finite gap
+    # then says that x_opt is the best solution found so far.
+    mip_bound: float | None = None
+    mip_gap: float | None = None
+
     def __getitem__(self, name: str) -> np.ndarray:
         """Shorthand for ``result.x_opt[name]``."""
         return self.x_opt[name]
@@ -302,9 +312,18 @@ class SolutionResult:
 
         This is ``-lam_p``: the first-order change of the optimal objective per
         unit change of the parameter, valid while the active set holds.
+
+        Raises ``SolverError`` when the solver does not report it: no
+        mixed-integer solve does, and HiGHS never does.
         """
         entry = self._find(self.p_layout, name, 'parameter')
-        return -self._natural(self.lam_p[entry.slice], entry.shape)
+        lam_p = self.lam_p[entry.slice]
+        if np.isnan(lam_p).any():
+            raise SolverError(
+                f"The '{self.plugin}' solver did not report the sensitivity to '{name}'. "
+                f"Solve again with another value of '{name}' and compare the objectives."
+            )
+        return -self._natural(lam_p, entry.shape)
 
     @property
     def max_constraint_violation(self) -> float:

@@ -41,8 +41,8 @@ import machina.astro  # noqa: F401  (registers the orbit and beam factories)
 from machina.library import registry
 
 __all__ = ["EPOCH_ISO", "Formation", "scans_per_orbit", "boresight", "positions",
-           "min_separation", "smallest_dish", "received", "waits", "value_factor",
-           "antenna_mass"]
+           "min_separation", "smallest_dish", "receives", "received", "waits", "scan_values",
+           "value_factor", "antenna_mass"]
 
 # The instant the start phase x0 and the scans of fire_timing.csv count from: the first day of
 # the 2025 season.
@@ -111,8 +111,7 @@ def min_separation(formation: Formation) -> float:
 def smallest_dish(formation: Formation, p) -> np.ndarray:
     """The smallest dish that receives each scan [m]; ``inf`` where the link is blocked.
 
-    One evaluation answers every dish size: a dish receives exactly the scans whose entry is no
-    larger than it.
+    One evaluation answers every dish size: see :func:`receives`.
     """
     scans = scans_per_orbit(p)
     angle = _off_axis(scans)
@@ -124,9 +123,17 @@ def smallest_dish(formation: Formation, p) -> np.ndarray:
     return best
 
 
+def receives(dish: float, needed) -> np.ndarray:
+    """Whether a dish receives each scan, given the smallest dish that does.
+
+    A scan exactly at the edge of the range counts as received, whatever the rounding.
+    """
+    return np.asarray(needed) <= dish * (1.0 + 1e-9)
+
+
 def received(formation: Formation, dish: float, p) -> np.ndarray:
     """Whether each scan is received by any flyby of the formation."""
-    return smallest_dish(formation, p) <= dish
+    return receives(dish, smallest_dish(formation, p))
 
 
 def waits(received_scans, T_refresh: float) -> np.ndarray:
@@ -143,12 +150,16 @@ def waits(received_scans, T_refresh: float) -> np.ndarray:
     return T_refresh * (hits[np.searchsorted(hits, scans)] - scans)
 
 
-def value_factor(received_scans, weights, p) -> float:
-    """Share of the full-reception value that survives the missed scans, 0 to 1."""
+def scan_values(received_scans, p) -> np.ndarray:
+    """Share of its full value a fire keeps, by the scan it starts in, 0 to 1."""
     latency = p.L_fix + waits(received_scans, p.T_refresh)
     value = 1.0 / (1.0 + (latency / p.tau) ** p.q)
-    full = 1.0 / (1.0 + (p.L_fix / p.tau) ** p.q)
-    return float(np.dot(weights, value / full))
+    return value * (1.0 + (p.L_fix / p.tau) ** p.q)
+
+
+def value_factor(received_scans, weights, p) -> float:
+    """Share of the full-reception value that survives the missed scans, 0 to 1."""
+    return float(np.dot(weights, scan_values(received_scans, p)))
 
 
 def antenna_mass(dish, p):

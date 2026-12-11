@@ -4,7 +4,7 @@ Component-based mission modelling and optimization in Python on [CasADi](https:/
 
 You assemble a problem from components — today an orbit-coverage component in the `astro` pack;
 budgets, latency timelines and vehicle physics are the packs' planned components — and machina
-wires them into one symbolic graph and either hands it to an NLP solver (IPOPT, bonmin) or
+wires them into one symbolic graph and either hands it to a solver (IPOPT, bonmin, HiGHS) or
 composes it into an ODE for simulation and code generation. New capability is a new Python
 component, never a schema extension.
 
