@@ -1,11 +1,13 @@
 """
-Draw the figures and the table of the report from data/sweep.csv.
+Make the figures and the tables of the report from the data files.
 
     python examples/flyby_fleet/figures.py                  into results/flyby_fleet
     python examples/flyby_fleet/figures.py --out FOLDER
 """
 
 import argparse
+import csv
+import math
 import sys
 from pathlib import Path
 
@@ -16,9 +18,13 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from flyby_fleet import catalog
+from flyby_fleet.inputs import DATA, load_fire_timing, load_operating_points, load_params
+from flyby_fleet.reception import Formation, received, scans_per_orbit, value_factor
 from flyby_fleet.sweep import load_sweep
 
-__all__ = ["value_curves", "design_map", "value_table", "save"]
+__all__ = ["value_curves", "design_map", "value_table", "design_table", "replay_table",
+           "point_table", "save"]
 
 # Color, marker and name of each detector. No design has FDCA.
 DETECTORS = {"unet-coral": ("#257de0", "o", "U-Net on the Coral board"),
@@ -93,9 +99,16 @@ def design_map(rows, mass_limits=tuple(i / 100 for i in range(135, 201, 5))):
     return fig
 
 
+def _table(columns, header, rows, groups="") -> str:
+    """A LaTeX table (booktabs). ``groups`` is a line above the header."""
+    lines = [" & ".join(row) + r" \\" for row in rows]
+    return "\n".join([rf"\begin{{tabular}}{{{columns}}}", r"\toprule" + groups, " & ".join(header) + r" \\",
+                      r"\midrule", *lines, r"\bottomrule", r"\end{tabular}"]) + "\n"
+
+
 def value_table(rows, mass_limits=(1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0),
                 flyby_limits=(2, 3, 4, 6)) -> str:
-    """The best values as a LaTeX table (booktabs). Bold marks the Jetson board."""
+    """The best values. Bold marks the Jetson board."""
     cell = {(row["mass_limit_kg"], row["flyby_limit"]): row for row in rows}
 
     def value(mass, limit):
@@ -103,19 +116,83 @@ def value_table(rows, mass_limits=(1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0),
         text = f"{row['value']:.3f}"
         return rf"\textbf{{{text}}}" if row["detector"] == "unet-jetson" else text
 
-    return "\n".join([
-        r"\begin{tabular}{r" + "r" * len(flyby_limits) + "}",
-        r"\toprule",
-        r"Payload limit (kg) & " + " & ".join(f"{n} flybys" for n in flyby_limits) + r" \\",
-        r"\midrule",
-        *(f"{mass:.1f} & " + " & ".join(value(mass, n) for n in flyby_limits) + r" \\"
-          for mass in mass_limits),
-        r"\bottomrule",
-        r"\end{tabular}"]) + "\n"
+    return _table("r" * (1 + len(flyby_limits)),
+                  ["Payload limit (kg)", *(f"{n} flybys" for n in flyby_limits)],
+                  [[f"{mass:.1f}", *(value(mass, n) for n in flyby_limits)]
+                   for mass in mass_limits])
+
+
+# Cases of the design table: payload limit [kg] and flyby limit.
+CASES = ((1.4, 2), (1.4, 4), (1.4, 6), (1.6, 2), (1.6, 4), (1.65, 6), (1.7, 4), (1.85, 4))
+
+
+def design_table(rows, cases=CASES) -> str:
+    """The designs of selected cases, with angles in degrees. In each case, both clients have the
+    same formation.
+    """
+    p, formations = load_params(), catalog.load().formations
+    points = {point.name: point for point in load_operating_points(p)}
+    cell = {(row["mass_limit_kg"], row["flyby_limit"]): row for row in rows}
+
+    def angle(radians):
+        return "--" if radians is None else f"{math.degrees(radians):.0f}"
+
+    lines = []
+    for mass, limit in cases:
+        row = cell[mass, limit]
+        first, second = (formations[int(i)] for i in row["formations"].split("+"))
+        if first != second:
+            raise ValueError(f"figures.py: the clients of case {mass} kg, {limit} flybys have "
+                             f"different formations. Remove the case from CASES.")
+        lines.append([
+            f"{mass:g}", str(limit), points[row["detector"]].board.split()[0],
+            f"{row['dish_m']:.4g}", f"{row['payload_mass_kg']:.3f}", str(first.n),
+            f"${first.rho_lam / 1e3:g}$", angle(first.psi), angle(first.x0),
+            angle(first.step if first.n > 1 else None),
+            str(received(first, row["dish_m"], p).sum()), f"{row['value']:.3f}"])
+    return _table("rrlrrrrrrrrr", [
+        "Mass (kg)", "Flybys", "Board", "Dish (m)", "Mass (kg)", "$n$", r"$\rho_\lambda$ (km)",
+        r"$\psi$", "$x_0$", "Spacing", "Scans", "Value"], lines,
+        groups=r" \multicolumn{2}{c}{Limits} & \multicolumn{3}{c}{Flyby} & "
+               r"\multicolumn{5}{c}{Formation around each client} & & \\ "
+               r"\cmidrule(lr){1-2} \cmidrule(lr){3-5} \cmidrule(lr){6-10}")
+
+
+def replay_table() -> str:
+    """The share of the value in seven replays of the season, and the share that the model gives."""
+    p = load_params()
+    weights = load_fire_timing(scans_per_orbit(p))
+    lines = []
+    with open(DATA / "replay_scores.csv", newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            formation = Formation(
+                n=int(row["n"]), rho_e=float(row["rho_e_m"]), rho_i=float(row["rho_i_m"]),
+                psi=float(row["psi_rad"]), rho_lam=float(row["rho_lam_m"]),
+                x0=float(row["x0_rad"]))
+            dish, replay = float(row["dish_m"]), float(row["replay_share"])
+            model = value_factor(received(formation, dish, p), weights, p)
+            lines.append((replay, [
+                row["n"], f"{dish:.1f}", f"{formation.rho_lam / 1e3:.0f}",
+                f"{abs(math.degrees(formation.x0)):.0f}", f"{replay:.2f}", f"{model:.2f}",
+                f"${model - replay:+.2f}$"]))
+    lines.sort(key=lambda line: -line[0])
+    return _table("rrrrrrr", ["Flybys", "Dish (m)", r"$\rho_\lambda$ (km)", r"$x_0$ (deg)",
+                              "Replay", "Model", "Difference"], [line for _, line in lines])
+
+
+def point_table() -> str:
+    """The operating points."""
+    p = load_params()
+    return _table("llrrrrr", ["Detector", "Board", "$V_\\theta$", "Time (s)", "Power (W)",
+                              "Board mass (kg)", r"$m_\theta$ (kg)"],
+                  [[f"{point.detector.split(' (')[0]}, {point.precision}", point.board,
+                    f"{point.value:.3f}", f"{point.detect_time:g}", f"{point.power:g}",
+                    f"{point.module_mass:g}", f"{point.added_mass(p):.3f}"]
+                   for point in load_operating_points(p)])
 
 
 def save(out) -> None:
-    """Write the figures as PDF and PNG, and the table as LaTeX."""
+    """Write the figures as PDF and PNG, and the tables as LaTeX."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rows = load_sweep()
@@ -124,8 +201,11 @@ def save(out) -> None:
         for suffix in ("pdf", "png"):
             fig.savefig(out / f"{draw.__name__}.{suffix}", dpi=200)
         plt.close(fig)
-    (out / "value_table.tex").write_text(value_table(rows), encoding="utf-8")
-    print(f"value_curves and design_map (.pdf, .png) and value_table.tex are in\n{out.resolve()}")
+    for name, table in (("value", value_table(rows)), ("design", design_table(rows)),
+                        ("replay", replay_table()), ("point", point_table())):
+        (out / f"{name}_table.tex").write_text(
+            f"% Written by examples/flyby_fleet/figures.py in machina.\n{table}", encoding="utf-8")
+    print(f"The figures (.pdf, .png) and the tables (.tex) are in\n{out.resolve()}")
 
 
 def main():

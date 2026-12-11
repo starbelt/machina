@@ -78,3 +78,12 @@ class TestTheFigures:
         lines = value_table(ROWS).splitlines()
         assert lines[4] == r"1.4 & 0.639 & 0.701 & 0.764 & 0.776 \\"
         assert lines[7] == r"1.7 & 0.750 & 0.763 & \textbf{0.788} & \textbf{0.801} \\"
+
+    def test_the_other_tables_are_the_data(self):
+        pytest.importorskip("matplotlib")
+        from flyby_fleet.figures import design_table, point_table, replay_table
+        assert (r"1.6 & 4 & Coral & 0.4375 & 1.546 & 2 & $1.5$ & 180 & 220 & 180 & 286 & 0.776 \\"
+                in design_table(ROWS).splitlines())
+        assert r"1 & 0.5 & 0 & 0 & 0.95 & 0.94 & $-0.01$ \\" in replay_table().splitlines()
+        assert point_table().splitlines()[4] == (
+            r"U-Net, int8 & Coral Dev Board Micro & 0.776 & 38.5 & 3 & 0.1 & 0.175 \\")
