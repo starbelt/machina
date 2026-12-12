@@ -1,0 +1,10 @@
+name: flyby-fleet
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - pyomo==6.10.1
+      - gurobipy==13.0.3
+      - highspy==1.16.1

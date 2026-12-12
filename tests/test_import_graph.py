@@ -51,7 +51,8 @@ ASTRO_FACTORIES = (
     "cost.mean_beam_duty", "cost.smooth_coverage", "cost.smooth_in_cone",
     "geometry.elevation_angle", "geometry.ground_target_eci", "geometry.off_axis_angle",
     "geometry.rn_min_separation", "geometry.site_ecef", "geometry.site_elevation",
-    "transform.eci_to_ecef", "transform.koe_to_mee", "transform.lagrange_coefficients",
+    "transform.eci_to_ecef", "transform.formation_to_rtn", "transform.koe_to_mee",
+    "transform.lagrange_coefficients",
     "transform.mee_time_of_flight", "transform.mee_to_eci", "transform.mee_to_koe",
     "transform.propagate_universal", "transform.roe_to_rtn", "transform.stumpff_cs",
     "transform.universal_kepler", "util.gmst", "util.synodic_period")

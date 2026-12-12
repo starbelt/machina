@@ -1,56 +1,44 @@
 """
 ``Problem`` -- the compiler: declared components in, a solvable NLP out.
 
-``machina.model`` deliberately leaves three decisions open. A component says
-what it owns, not what the leaf *is*: a duty cycle is a decision variable in
-one study, a swept parameter in the next and a pinned constant in the third.
-It says what a leaf's nominal value would be, not where the number came from.
-And it declares constraints and cost terms without deciding which of them the
-problem pays for. ``Problem`` makes those three decisions, in one place, with
-a documented precedence, so that a report can say where every number came
-from and a rerun with one override changes exactly one thing.
+A component declares quantities, constraints and cost terms. ``Problem``
+resolves the role of each quantity (decision variable, parameter or constant),
+its value, its bounds and its provenance, with the precedence below.
 
-It is also the only thing that calls ``SolverBackend.add_*``. The builder
-never sees the backend; the backend never sees a component. ``compile()``
-creates one leaf per declared quantity, hands them to :meth:`Builder.wire`,
-and registers every wired constraint and cost under its instance path.
+``compile()`` creates one leaf per declared quantity, passes the leaves to
+:meth:`Builder.wire`, and registers every wired constraint and cost with the
+``SolverBackend`` under its instance path.
 
 Precedence, highest first
 -------------------------
 role
     ``overrides[path]["role"]``, ``roles[path]``, ``Quantity.role`` unless it
     is ``FLEXIBLE``, ``Quantity.default_role``. The result is never
-    ``FLEXIBLE`` -- that is the component saying it has no opinion, not a
-    role a solver can register.
+    ``FLEXIBLE``.
 value
     ``overrides[path]["value"]``, ``values[path]``, ``values[Quantity.param]``
     (the params-table link), ``Quantity.default``. A ``None`` from any of them
-    is no value at all and falls through to the next source. No value from any
-    source is an error naming the quantity -- for a variable too, because a
-    silent ``x0 = 0`` is how a nonlinear solve ends up at a stationary point
-    nobody chose. A default with no provenance code is a warning listing every
-    such quantity at once, and ``strict=True`` makes it an error.
+    falls through to the next source. No value from any source is an error
+    naming the quantity. This includes a variable, because a default of
+    ``x0 = 0`` can lead a nonlinear solve to an unintended stationary point. A
+    default with no provenance code is a warning listing every such quantity
+    at once, and ``strict=True`` makes it an error.
 bounds, scale
     ``overrides[path][...]``, then the ``Quantity``, then the ``ParamValue``
     the params table supplied. A ``ParamValue``'s ``lo``/``hi`` become bounds
-    only where the ``Quantity`` left that one at +-inf, so a component that
-    knows its own physical limits keeps them, bound by bound. A ``PARAMETER``
-    takes no bound override; the solver never sees its bounds, but every value
-    it is given -- ``compile()``, ``solve(values=...)``, ``set_value()`` -- is
-    checked against them (:attr:`Problem.parameter_bounds`).
+    only where the ``Quantity`` left that one at +-inf. A ``PARAMETER`` takes
+    no bound override. The solver does not use its bounds, but ``compile()``,
+    ``solve(values=...)`` and ``set_value()`` check every value against them
+    (:attr:`Problem.parameter_bounds`).
 provenance, source
-    ``overrides[path][...]``, then the ``ParamValue`` -- a number that came
-    from the params table is sourced by that table, not by whatever the
-    declaration guessed -- then the ``Quantity``.
+    ``overrides[path][...]``, then the ``ParamValue``, then the ``Quantity``.
 
-Which override keys mean anything depends on the role the quantity resolved
-to: ``VARIABLE``/``DISCRETE`` take all of them, ``PARAMETER`` takes
-``role value provenance source``, ``FIXED`` takes ``role value``. An override
-that the role has no use for is an error rather than a key silently dropped.
+The override keys depend on the resolved role: ``VARIABLE``/``DISCRETE`` take
+all of them, ``PARAMETER`` takes ``role value provenance source``, ``FIXED``
+takes ``role value``. Any other key is an error.
 
-Phase 3 compiles *static* problems: quantities, algebraic signals, costs and
-constraints. A model that declares states or inputs is refused by
-``compile()`` naming them, because nothing here integrates them yet.
+Problems are *static*: quantities, algebraic signals, costs and constraints.
+``compile()`` refuses a model that declares states or inputs, naming them.
 
 Lifecycle::
 
@@ -140,9 +128,8 @@ class Problem:
     def backend(self) -> SolverBackend:
         """The solver backend. Registered by ``compile()``, solvable after ``build()``.
 
-        ``compile()`` registers into a backend of its own and hands it over
-        only once every leaf, constraint and cost is in, so a compile that
-        raised leaves no half-registered backend behind to trip over.
+        ``compile()`` sets it after every leaf, constraint and cost is
+        registered, so a compile that raises leaves no partial backend.
         """
         self._require_compiled("backend")
         return self._backend
@@ -157,9 +144,8 @@ class Problem:
     def fixed(self) -> dict:
         """``{instance path: value}`` for every ``FIXED`` quantity, in declaration order.
 
-        These are the quantities substituted as constants: they are not
-        variables, not parameters, and nothing in the backend knows about
-        them. :meth:`evaluate` still reports them.
+        These quantities are substituted as constants, so they are not in the
+        backend. :meth:`evaluate` reports them.
         """
         self._require_compiled("fixed")
         return {path: value.copy() for path, value in self._fixed.items()}
@@ -349,14 +335,12 @@ class Problem:
     def expr(self, path: str) -> SymbolDescriptor:
         """The compiled expression for any signal or quantity, by instance path.
 
-        The descriptor carries the declared shape, unit and frame, so a
-        problem-level cost or constraint can be written against a signal the
-        components computed without reaching into the wiring.
+        The descriptor carries the declared shape, unit and frame. Use it to
+        write a problem-level cost or constraint on a component's signal.
 
-        ``symbol`` is an ``MX`` for anything the solver still decides. A
-        ``FIXED`` quantity -- and any signal that folds to a constant because
-        everything upstream of it is fixed -- comes back as a ``ca.DM``
-        instead; :func:`add_cost` and :func:`add_constraint` take either.
+        ``symbol`` is an ``MX``, or a ``ca.DM`` for a ``FIXED`` quantity and
+        for a signal that depends only on ``FIXED`` quantities.
+        :func:`add_cost` and :func:`add_constraint` accept both.
         """
         self._require_compiled("expr")
         if path not in self._wired.values:
@@ -395,7 +379,7 @@ class Problem:
         """Solve, optionally overriding parameter values and initial guesses for this call only.
 
         ``values`` is ``{parameter path: value}``; it reaches the backend as
-        ``solve(p_val=...)``, so a sweep costs no rebuild. A value outside the
+        ``solve(p_val=...)``, so a sweep needs no rebuild. A value outside the
         parameter's compiled bounds (:attr:`parameter_bounds`) is refused.
         ``warm_start`` is a previous :class:`~machina.solver.SolutionResult`. ``x0`` is
         ``{variable path: value}``, the starting point of those variables for
@@ -429,9 +413,8 @@ class Problem:
         """Every signal and quantity at the solution, by instance path.
 
         One ``ca.Function`` over the whole graph, built on first use from the
-        backend's own ``(x, p)`` vectors, so the values are the ones the
-        solver actually saw. ``FIXED`` quantities come back as the constants
-        they are.
+        backend's ``(x, p)`` vectors. ``FIXED`` quantities are returned as
+        constants.
         """
         self._require_compiled("evaluate")
         order, function = self._evaluator()
@@ -542,7 +525,7 @@ class Problem:
 
 
 def _check_static(builder) -> None:
-    """Phase 3 compiles quantities; a state or an input needs a transcription first."""
+    """Refuse states and inputs, which need a transcription."""
     if not builder.state_order and not builder.input_order:
         return
     raise ValueError(
@@ -602,7 +585,7 @@ def _register(backend, fixed, path, quantity, owner, role, over, value, param_va
 
 
 def _role_for(path, quantity, over, roles) -> Role:
-    """The role precedence, with the one rule that FLEXIBLE never survives it."""
+    """The role by precedence. The result is never FLEXIBLE."""
     if "role" in over:
         role = _as_role(over["role"], f"compile(overrides={{{path!r}: {{'role': ...}}}})")
     elif path in roles:
@@ -633,9 +616,8 @@ def _as_role(value, what: str) -> Role:
 def _value_for(path, quantity, over, values) -> tuple:
     """``(value, ParamValue or None, took a bare default)``, highest source first.
 
-    A ``None`` is no value: an override, a ``values`` entry or a ``ParamValue``
-    carrying one falls through to the next source, and a chain of them reaches
-    the same error as a key nobody wrote.
+    A ``None`` in an override, a ``values`` entry or a ``ParamValue`` falls
+    through to the next source. No value from any source is an error.
     """
     offered = []
     if "value" in over:
@@ -665,7 +647,7 @@ def _unwrap(value) -> tuple:
 
 
 def _pick(over, key, param_value, attribute, fallback):
-    """Override, then what the params table said, then what the declaration said."""
+    """The override, then the params table, then the declaration."""
     if key in over:
         return over[key]
     if param_value is not None and getattr(param_value, attribute) is not None:
@@ -677,8 +659,7 @@ def _bound(path, key, over, declared, shape, param_value, attribute):
     """A ``ParamValue``'s limit applies only where the ``Quantity`` left the bound open."""
     what = f"{path!r} {key} bound"
     if key in over:
-        # The model layer's check, re-raised as the compile-input error every other bad
-        # override is: ModelError is for the structure of a model, not for what a caller passed.
+        # Re-raised as ValueError, the error type for compile() arguments.
         try:
             numeric(over[key], shape, what)
         except ModelError as exc:

@@ -2,6 +2,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .errors import SolverError
+
 
 @dataclass(frozen=True, eq=False)
 class ConstraintValue:
@@ -48,7 +50,7 @@ class IterateLog:
     solver started from. Like the result itself, the log holds plain numpy
     arrays and can be pickled.
 
-    What the rows are (measured, see ``machina.solver.recorder``):
+    The rows (see ``machina.solver.recorder``):
 
     * Row 0 is the solver's starting point. For IPOPT that is the initial
       guess only when the guess is off its bounds; a guess that sits on a
@@ -68,9 +70,8 @@ class IterateLog:
     ``tolerance`` is the convergence tolerance the solver was built with
     (IPOPT's ``tol``): the level ``inf_pr`` and ``inf_du`` have to come under.
     IPOPT's own stopping test divides the dual infeasibility by a scaling
-    factor of 1 or more first, so the two series say how far the solve is from
-    done, not the exact iteration it stops at. ``None`` for a plugin without
-    one such number.
+    factor of 1 or more first, so it can stop before ``inf_du`` is under
+    ``tolerance``. ``None`` for a plugin without such a tolerance.
     """
 
     # Decision vector per iterate, shape (iterates, n_x), laid out like the
@@ -149,10 +150,8 @@ class SolutionResult:
     """
     Structured output from a single ``SolverBackend.solve()`` call.
 
-    All numeric fields are plain numpy arrays in **physical units**: when the
-    backend scales variables or constraints, values and multipliers are
-    converted back before they land here. Callers never need to interact with
-    CasADi types after the solve returns, and a result can be pickled.
+    All numeric fields are plain numpy arrays in physical units, also when the
+    backend scales variables or constraints. A result can be pickled.
 
     Named variable values are the primary access point. Use dict-style indexing
     (``result['sma']``) as a shorthand for ``result.x_opt['sma']``.
@@ -164,8 +163,8 @@ class SolutionResult:
     or constraint is active at the solution. These are the warm-start seeds
     for a subsequent solve on a nearby problem (``solve(warm_start=result)``).
     Use ``constraint(name)`` and ``bound_multiplier(name)`` for named access.
-    Mixed-integer plugins (bonmin) return NaN multipliers: duals are not defined
-    for an integer solve. ``g_opt`` is still populated.
+    A mixed-integer solve (bonmin, highs) returns NaN multipliers: duals are not
+    defined for it. ``g_opt`` is still populated.
 
     ``lam_p`` is CasADi's multiplier on the parameter vector. With CasADi's
     Lagrangian convention it equals **minus** the sensitivity of the optimal
@@ -259,6 +258,14 @@ class SolutionResult:
     # build(record=True); None otherwise.
     iterates: IterateLog | None = None
 
+    # For a mixed-integer solve with HiGHS, None otherwise. ``mip_bound`` is a
+    # proven bound: no solution has a lower objective. ``mip_gap`` is how far f_opt
+    # is above it, relative to |f_opt|: 0 at a proven optimum, inf when no solution
+    # was found. A solve stopped by a limit has success False. If the gap is then
+    # finite, x_opt is the best solution found.
+    mip_bound: float | None = None
+    mip_gap: float | None = None
+
     def __getitem__(self, name: str) -> np.ndarray:
         """Shorthand for ``result.x_opt[name]``."""
         return self.x_opt[name]
@@ -302,9 +309,18 @@ class SolutionResult:
 
         This is ``-lam_p``: the first-order change of the optimal objective per
         unit change of the parameter, valid while the active set holds.
+
+        Raises ``SolverError`` when the solver does not report it: no
+        mixed-integer solve does, and HiGHS never does.
         """
         entry = self._find(self.p_layout, name, 'parameter')
-        return -self._natural(self.lam_p[entry.slice], entry.shape)
+        lam_p = self.lam_p[entry.slice]
+        if np.isnan(lam_p).any():
+            raise SolverError(
+                f"The '{self.plugin}' solver did not report the sensitivity to '{name}'. "
+                f"Solve again with another value of '{name}' and compare the objectives."
+            )
+        return -self._natural(lam_p, entry.shape)
 
     @property
     def max_constraint_violation(self) -> float:

@@ -12,12 +12,14 @@ except ImportError:
     HAS_CASADI = False
 
 HAS_BONMIN = HAS_CASADI and casadi.has_nlpsol('bonmin')
+HAS_HIGHS = HAS_CASADI and casadi.has_conic('highs')
 HAS_NETWORKX = importlib.util.find_spec('networkx') is not None
 
 # marker -> (available, reason when it is not)
 _REQUIREMENTS = {
     'requires_casadi':   (HAS_CASADI,   "CasADi not installed"),
     'requires_bonmin':   (HAS_BONMIN,   "bonmin nlpsol plugin not available in this CasADi build"),
+    'requires_highs':    (HAS_HIGHS,    "HiGHS plugin not available in this CasADi build"),
     'requires_networkx': (HAS_NETWORKX, "networkx not installed (viz extra)"),
 }
 
@@ -36,7 +38,8 @@ def pytest_report_header(config):
         return "casadi: not installed"
     plugins = {name: casadi.has_nlpsol(name)
                for name in ('ipopt', 'bonmin', 'sqpmethod', 'fatrop')}
-    return f"casadi {casadi.__version__} nlpsol plugins: {plugins}"
+    plugins['highs'] = HAS_HIGHS
+    return f"casadi {casadi.__version__} solver plugins: {plugins}"
 
 
 def _import_packs():

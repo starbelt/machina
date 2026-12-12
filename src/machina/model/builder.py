@@ -1,66 +1,53 @@
 """
 ``Builder`` -- assemble declared components into one symbolic graph.
 
-Adopted from icarus-dynamics ``model/builder.py``, which kept the good ideas
-of its own predecessor and closed the holes that let three silent bugs live
-there. What is kept:
+Adapted from icarus-dynamics ``model/builder.py``. The rules:
 
-1. **Shapes come from the signal registry, and every built output is checked
-   against them.** A ``(1, 1)`` standing in for a ``(3, 3)`` is only an error
-   if something knows a ``(3, 3)`` belonged. machina checks the other end
-   too: every argument a component's Function takes must match the shape of
-   the signal or quantity it is bound to, so a scalar cannot be broadcast
-   silently into a vector argument.
-2. **Aggregation is declared per signal, not implied.** ``SUM`` for forces
-   and budgets, ``UNIQUE`` for states and owned outputs.
-3. **Algebraic signals are substituted, not carried.** The topological sort
-   proves there is no loop, so every algebraic signal can be written in terms
-   of the leaves and folded in. The result is a plain ODE, which is why
-   :mod:`machina.sim` can be a textbook RK4 with nothing to know about the
-   model.
-4. **Nothing iterates a set.** Every ordering comes from the registry's
-   declaration order or from the component list the caller wrote. Sets appear
-   only as membership tests or inside ``sorted()``. Python randomises string
-   hashing per process, so iterating one would make the expression graph
-   run-dependent and fail the two-process determinism gate.
+1. Shapes come from the signal registry. Every built output, and every
+   argument of a component's Function, must match its declared shape. CasADi
+   would otherwise broadcast a scalar into a vector without an error.
+2. Aggregation is declared per signal: ``SUM`` for forces and budgets,
+   ``UNIQUE`` for states and owned outputs.
+3. Algebraic signals are substituted. The topological sort refuses loops, so
+   every algebraic signal is an expression in the leaves. The result is a
+   plain ODE, which :mod:`machina.sim` integrates with RK4.
+4. Nothing iterates a set. Every ordering comes from the registry's
+   declaration order or from the component list. Sets appear only in
+   membership tests or inside ``sorted()``. Python randomises string hashing
+   per process, so iterating one would make the expression graph
+   run-dependent.
+5. Every instance path has one role. A path is a *state* (some component
+   integrates it), an *algebraic* signal (some component computes it, or it
+   is read and unproduced), an *input* (read, produced by nobody) or a
+   *quantity* (owned by one component). A consumed name listed under the
+   wrong group is refused, because it would give wrong numbers: a missing
+   topological edge, a partial ``SUM``, or an input replaced by zeros.
 
-**Every instance path has exactly one role.** A path is a *state* (some
-component integrates it), an *algebraic* signal (some component computes it,
-or it is read and unproduced), an *input* (read, produced by nobody) or a
-*quantity* (owned by one component). A consumed name listed under the wrong
-group -- a computed signal under ``states``, a state under ``algebraic``, a
-produced signal under ``inputs`` -- is refused, naming the group it belongs
-in. Letting it through gave wrong numbers: a missing topological edge, a
-reader seeing a partial ``SUM``, an input replaced by zeros.
-
-Four things are added for machina:
+Features that icarus-dynamics does not have:
 
 ``Scope``
-    Components nest under named prefixes, so two satellites are ordinary
-    instances rather than a special case. Consumed names resolve lexically:
+    Components nest under named prefixes. Consumed names resolve lexically:
     the component's own scope, then each parent, then the root; a leading
     ``/`` is absolute. Producers always produce into their own scope.
 
 ``quantities``
-    Leaves a component owns -- decision variables and solver parameters.
-    They become a third vector, and the built ``f_system`` keeps the
-    two-input ``(x, u)`` signature when there are none, so existing icarus
-    components and :func:`machina.sim.build_step_function` are unaffected.
+    Leaves that belong to a component: decision variables and solver
+    parameters. They become a third vector. Without them the built
+    ``f_system`` has the two-input ``(x, u)`` signature that
+    :func:`machina.sim.build_step_function` expects.
 
 ``wire()``
-    The build pass, exposed. It is symbol-type agnostic: the NLP compiler
-    seeds it with MX leaves from the solver backend, the simulation path with
-    SX leaves, and both run the same checks over the same graph structure.
-    ``h`` outputs come back as constraints and ``J`` outputs as cost terms,
-    in declaration order; the compiler, not the component, registers them.
+    The build pass, for any CasADi symbol type: the NLP compiler supplies MX
+    leaves from the solver backend, the simulation SX leaves. ``h`` outputs
+    are returned as constraints and ``J`` outputs as cost terms, in
+    declaration order, and the compiler registers them.
 
 ``check_wiring``
     Optional on a component: ``check_wiring(path, resolved, producers)``,
     called at the end of ``declare()`` with plain copies of the instance
     path, the component's ``{local name: instance path}`` and every produced
-    path's producers. It holds rules one component's semantics justify but
-    the builder cannot apply to every model; it raises ``ModelError`` to
-    refuse. A component that does not define it is not asked.
+    path's producers. It holds a rule that applies to that component only,
+    and raises ``ModelError`` to refuse.
 """
 
 from dataclasses import dataclass
@@ -123,9 +110,8 @@ class Wired:
 
     ``values`` holds every signal and quantity by instance path; ``xdot``
     holds the summed derivative of every state by instance path.
-    ``constraints`` and ``costs`` are in declaration order -- the order of
-    :meth:`Builder.constraints` and :meth:`Builder.costs` -- whatever order
-    the components ran in.
+    ``constraints`` and ``costs`` are in declaration order, the order of
+    :meth:`Builder.constraints` and :meth:`Builder.costs`.
     """
 
     values: dict
@@ -138,7 +124,7 @@ class Builder:
     """Declare, then wire or build.
 
     ``declare()`` validates every interface and fixes the vector layouts
-    without constructing a single symbol. ``wire()`` and ``build()`` then run
+    without constructing symbols. ``wire()`` and ``build()`` then run
     the components in topological order.
     """
 
@@ -249,7 +235,7 @@ class Builder:
             raise SignalError(f"{where}: {exc}") from None
 
     def _index_producers(self) -> None:
-        """Who integrates and who computes each path, and the conflicts between them."""
+        """Index the producers of each path, and refuse conflicts between them."""
         for item in self.placed:
             for name in item.declaration.derivatives:
                 self._integrated_by.setdefault(_join(item.scope, name), []).append(item.path)
@@ -377,11 +363,11 @@ class Builder:
         return candidates[0]
 
     def _resolve_input(self, item: Placed, local: str, reference: str) -> str:
-        """An input is produced by nobody, so there is no producer to search for.
+        """Resolve an input, which no component produces.
 
         A bare name is the component's own input, and is refused if the name is
-        produced in the own scope or any enclosing one -- that is almost always a
-        signal listed under the wrong group. A scoped reference ('a/u') binds to
+        produced in the own scope or any enclosing one, because it is then usually
+        a signal listed under the wrong group. A scoped reference ('a/u') binds to
         the innermost candidate whose scope exists; an absolute one ('/a/u') is
         exactly that path. Either way only the bound path is checked.
         """
@@ -450,9 +436,8 @@ class Builder:
         """Two algebraic locals of one component may not resolve to one instance path.
 
         ``'a/p'`` and ``'/a/p'`` from the root, or ``'p'`` and ``'/p'`` there, are
-        two spellings of one path. The component would see the one value under
-        two names, and anything that adds its reads -- a budget over its loads --
-        counts it twice.
+        two spellings of one path. A component that adds its reads, such as a
+        budget over its loads, would count the value twice.
         """
         seen: dict = {}
         for local, reference in item.declaration.algebraic:
@@ -470,11 +455,10 @@ class Builder:
             seen[path] = (local, reference)
 
     def _refuse_input_shadow(self, path: str, uses: list, consumed_as: dict) -> None:
-        """An unproduced signal read beside an input of the same name is a silent zero.
+        """Refuse an unproduced signal with the name of an input in an enclosing scope.
 
-        Inside one scope that is the one-role error; one scope down it would
-        otherwise read as zero (SUM) or claim a missing producer (UNIQUE)
-        while the value the author meant sits in an enclosing input.
+        It would otherwise read as zero (SUM) or fail as unproduced (UNIQUE),
+        although the input has the intended value.
         """
         leaf, walk = _leaf(path), _scope_of(path)
         while walk:
@@ -495,9 +479,9 @@ class Builder:
     def _lay_out(self) -> None:
         """Order by ``(registry index, scope index)``, per the vault design.
 
-        The registry walk comes first, so reordering the component list cannot
-        silently re-lay-out a vector; the scope index breaks ties between two
-        instances of one signal, and it is the order the caller wrote.
+        The registry index comes first, so the layout does not depend on the
+        order of the components. The scope index, in the order of the component
+        list, breaks ties between two instances of one signal.
         """
         registry_index = {name: i for i, name in enumerate(self.registry.all())}
 
@@ -527,10 +511,9 @@ class Builder:
                                             for q in item.declaration.quantities)]
 
     def _check_unproduced(self) -> None:
-        # A SUM signal with no producer is ZERO: that is the identity of addition, and it is
-        # what lets a reduced model be expressed by dropping a component. A UNIQUE signal with
-        # no producer stays an error, because there is no identity to fall back on -- an absent
-        # mass is zero, and a zero mass is a division by zero inside the integrator.
+        # A SUM signal with no producer is zero, so a reduced model can omit a component. A
+        # UNIQUE signal with no producer is an error: for example, a mass of zero would give a
+        # division by zero in the integrator.
         self.unproduced_sums = [
             p for p in self.algebraic_order
             if p not in self._computed_by
@@ -549,16 +532,13 @@ class Builder:
             )
 
     def _check_wiring(self) -> None:
-        """Each component's own wiring rule, for the components that define one.
+        """Call ``check_wiring`` on each component that defines it.
 
-        A rule that one component's semantics justify but that would refuse
-        legitimate models if the builder applied it to every signal lives on
-        that component as ``check_wiring(path, resolved, producers)``, e.g.
-        ``PowerBudget`` refusing a bare ``power_load`` that reads zero while a
-        child scope produces loads (a rigid body reading an unproduced
-        ``force`` beside a thrusting satellite is a reduced model, not an
-        error). It is called once per instance, in component order, after
-        every structural check, with plain copies: the instance path, its
+        ``check_wiring(path, resolved, producers)`` holds a rule that applies
+        to one component only. For example, ``PowerBudget`` refuses a bare
+        ``power_load`` that reads zero while a child scope produces loads. It
+        is called once per instance, in component order, after every
+        structural check, with plain copies: the instance path, its
         ``{local name: instance path}`` and ``{instance path: (component
         paths)}`` for every produced signal. It raises ``ModelError`` to refuse.
         """
@@ -569,12 +549,11 @@ class Builder:
                 check(item.path, dict(self._resolved[item.path]), dict(producers))
 
     def _topological_order(self) -> list:
-        """Producers of an algebraic signal before its consumers. Kahn's, kept stable.
+        """Producers of an algebraic signal before its consumers, by Kahn's algorithm.
 
-        Ties break by the order the components were written, so the build
-        order -- and therefore the expression graph -- is a function of the
-        model definition alone. Only computed signals create edges: states and
-        inputs are leaves, known before anything runs.
+        Ties follow the order of the component list, so the expression graph
+        depends only on the model definition. Only computed signals create
+        edges, because states and inputs are leaves.
         """
         edges = {item.path: [] for item in self.placed}
         indegree = {item.path: 0 for item in self.placed}
@@ -613,8 +592,7 @@ class Builder:
 
         ``leaves`` is keyed by instance path and must cover every state, input
         and quantity, each in its declared shape. The values may be SX, MX or
-        DM; nothing here depends on the type, which is what lets one component
-        serve both back ends.
+        DM.
         """
         self._require_declared("wire")
         expected = list(self.state_order) + list(self.input_order) + list(self.quantity_order)
@@ -652,8 +630,7 @@ class Builder:
             built = item.component.build({h: self.helpers[h] for h in dec.helpers})
             _check_keys(item.path, built, dec)
 
-            # Only what it declared. A component reading an undeclared signal gets a missing
-            # argument rather than a working model with an invisible dependency.
+            # Only declared names, so that reading an undeclared signal is an error.
             visible = {local: values[resolved[local]] for local in dec.consumed()}
             shapes = {local: self._shape(resolved[local]) for local in dec.consumed()}
 
@@ -693,11 +670,10 @@ class Builder:
         return Wired(values, xdot, constraints, costs)
 
     def _call(self, item: Placed, fn, expected: tuple, values: dict, shapes: dict) -> list:
-        """Apply one component's Function, checking both ends against the declaration.
+        """Apply one component's Function, and check it against the declaration.
 
-        Inputs are matched by name against what the component said it reads,
-        and each argument's shape against the signal or quantity it is bound
-        to; every output's shape is checked against what it said it produces.
+        Inputs are matched to the declared names. The shape of every input and
+        output must be the declared shape.
         """
         if fn.n_out() != len(expected):
             raise ModelError(
@@ -817,11 +793,7 @@ class Builder:
     # --- introspection --------------------------------------------------------------------
 
     def layout(self, order) -> dict:
-        """Where each instance path sits in its vector.
-
-        The one place that knows, so callers pack and unpack by name rather
-        than by counting.
-        """
+        """The slice of each instance path in its vector."""
         out, at = {}, 0
         for path in order:
             size = self._size(path)

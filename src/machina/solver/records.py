@@ -5,7 +5,7 @@ These are the public introspection surface of the solver backend. The viz tool, 
 compiler and (later) the report and study packages read these instead of the
 backend's internal state. Records are snapshots: they are rebuilt on every
 accessor call and reflect the *current* bounds, guesses and parameter values
-(after ``set_bounds``, ``fix``, ``set_parameter`` and friends).
+(after ``set_bounds``, ``fix`` or ``set_parameter``).
 
 ``VariableRecord``, ``ParameterRecord``, ``ConstraintRecord`` and
 ``CostRecord`` hold CasADi MX objects and therefore cannot be pickled.
@@ -98,7 +98,7 @@ class ConstraintRecord:
     slice: slice            # rows in the flat constraint vector
     lb: np.ndarray
     ub: np.ndarray
-    scale: np.ndarray       # solver sees expr / scale
+    scale: np.ndarray       # solver works on expr / scale
     expr: ca.MX             # physical (unscaled) expression
     auto_named: bool = False
     doc: str = ""

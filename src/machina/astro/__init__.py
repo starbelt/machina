@@ -10,10 +10,11 @@ factories:
 * the eight ``transform.*`` of :mod:`~machina.astro.transforms`;
 * the four ``geometry.*`` of :mod:`~machina.astro.geometry`;
 * ``cost.smooth_coverage`` (:mod:`~machina.astro.coverage`);
-* ``transform.roe_to_rtn``, ``geometry.rn_min_separation`` and
-  ``util.synodic_period`` (:mod:`~machina.astro.relative`: period-matched
-  formation about a near-circular, near-equatorial chief, and the synodic
-  period of two circular orbits);
+* ``transform.roe_to_rtn``, ``transform.formation_to_rtn``,
+  ``geometry.rn_min_separation`` and ``util.synodic_period``
+  (:mod:`~machina.astro.relative`: period-matched formation about a
+  near-circular, near-equatorial chief, and the synodic period of two
+  circular orbits);
 * ``geometry.off_axis_angle``, ``cost.smooth_in_cone`` and
   ``cost.mean_beam_duty`` (:mod:`~machina.astro.beam`: antenna-cone geometry).
 * ``util.gmst`` and ``transform.eci_to_ecef`` (:mod:`~machina.astro.time`: machina

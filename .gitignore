@@ -28,6 +28,8 @@ icarus-dynamics-main/
 
 # Local-only agent instructions (reference private notes)
 CLAUDE.md
+./claude
 
 # Screen recordings are too large for GitHub; they ship in the submission archive
 docs/viewer/img/*.mp4
+

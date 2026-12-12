@@ -4,7 +4,7 @@ Component-based mission modelling and optimization in Python on [CasADi](https:/
 
 You assemble a problem from components — today an orbit-coverage component in the `astro` pack;
 budgets, latency timelines and vehicle physics are the packs' planned components — and machina
-wires them into one symbolic graph and either hands it to an NLP solver (IPOPT, bonmin) or
+wires them into one symbolic graph and either hands it to a solver (IPOPT, bonmin, HiGHS) or
 composes it into an ODE for simulation and code generation. New capability is a new Python
 component, never a schema extension.
 
@@ -94,6 +94,10 @@ from a declared default with a provenance code, an override, or a params CSV, an
 none of those is an error, not a guess. Results are in physical units with named access to
 shadow prices (`res.constraint("sat/apogee_altitude").multiplier`), bound multipliers, parameter
 sensitivities and the per-term cost breakdown; `solve(warm_start=previous)` reuses the duals.
+
+The largest example is [examples/flyby_fleet/](examples/flyby_fleet/README.md), a mixed-integer
+linear program solved with HiGHS. It sweeps two parameters without a rebuild and compares the
+results with enumeration and with Gurobi. To run it: `python examples/flyby_fleet/run.py`.
 
 The examples in `examples/` all run headless (`make examples`). Two build on `Problem`:
 `fleet_budget.py` is the file to copy when you write your own component (two payloads in scopes,
