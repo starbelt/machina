@@ -1,47 +1,42 @@
 // designs.js -- one design on the globe at a time, from its CZML.
 //
 // createDesigns(viewer) -> {show, current, setPointsVisible}
+//   show(entry, design) -> Promise<Scene>   puts the design (its manifest row and its JSON)
+//                                           on the globe and keeps the clock's place and
+//                                           speed; rejects with a ViewerError
+//   current() -> Scene | null               the Scene on the globe
+//   setPointsVisible(visible)               the evaluation points; hidden to begin with
 //
-//   show(entry, design) -> Promise<Scene>
-//     entry    the manifest's row for the design: {id, label, kind, czml, data, window_s, ...}
-//     design   its JSON (designs/<id>.json), already loaded; design.scene has the analysis
-//     Puts the design on the globe in place of the one before and hands it the viewer's
-//     clock, keeping the place in time and the playback speed. When the CZML cannot be loaded
-//     it rejects with an errors.ViewerError and the design that was on the globe stays there.
-//   current() -> Scene | null       the Scene on the globe
-//   setPointsVisible(visible)       show or hide the evaluation points; hidden to begin with
+// Scene = {id, source, epoch, windowSeconds, bodies, sites}: the CzmlDataSource, the
+// JulianDate of t = 0, the length of the clock interval in seconds, and the body and site
+// entities in the order of design.scene.
 //
-//   Scene = {
-//     id,                      // the design id
-//     source,                  // the Cesium.CzmlDataSource
-//     epoch,                   // Cesium.JulianDate of the scene's t = 0 (the clock start)
-//     windowSeconds,           // length of the clock interval
-//     bodies: [Cesium.Entity], // moving entities, in the order of design.scene.bodies
-//     sites:  [Cesium.Entity], // fixed entities, in the order of design.scene.sites
-//   }
-//
-// A design's CZML (machina.viz.viewer._scene_packets) has a document packet with the clock
-// (epoch to epoch + window, LOOP_STOP), an entity per site and per body under the ids of the
-// design's JSON, each body's position sampled in the FIXED frame (metres) with a one-period
-// trail, and a link per access pair shown inside the visit windows. Added here, because the
-// CZML cannot carry them: the inertial orbit ring, a note when the clock loops, and the
-// evaluation points of the objective.
+// Added here, because the CZML cannot carry them: the orbit ring with its shadowed arc
+// dashed, the Sun arrow, the note when the clock loops, the evaluation points, and the
+// check of every model file.
 
-import {ViewerError, flash, listener} from "./errors.js";
+import {ViewerError, flash, listener, report} from "./errors.js";
 import {url} from "./bundle.js";
 import {preloadIcrf} from "./viewer.js";
+import {sunFixed, sunFraction} from "./sun.js";
 
-// Nothing at the top level of this file may touch `Cesium`. app.js imports this module even
-// when the CesiumJS script failed to load; a throw during the import would take the panels
-// down with the globe.
+// Nothing at the top level may touch `Cesium`: app.js imports this module even when the
+// CesiumJS script failed to load.
 
 const RING_VERTICES = 1440;      // points around one orbit; see buildRing() for why so many
 const RING_WIDTH = 1.5;          // pixels
 const RING_ALPHA = 0.75;         // white, a little see-through, so the trail reads on top
+const SHADE_EVERY_S = 600;       // scene seconds between two splits of the ring
+const SUN_ARROW_M = 2.0e6;       // length of the arrow from the satellite toward the Sun
+const SITE_MODEL_NEAR_M = 100;   // a site's model is not drawn from closer than this
 const ICRF_PAD_S = 60;           // load frame data this far past both ends of the window
 const POINT_PIXELS = [2, 5];     // an evaluation point's size at score 0 and at score 1
 const RESTART_NOTE = "End of the window: the clock is back at the epoch.";
 const REWRITE_HINT = "Write the bundle again with machina.viz.viewer.export().";
+const MODEL_MISSING_HINT = "Copy the models/ folder with the bundle, or write the bundle " +
+                           "again with machina.viz.viewer.export(models=...).";
+const MODEL_DAMAGED_HINT = "Replace the file with a binary glTF 2.0 (.glb) that opens in " +
+                           "another viewer, then write the bundle again.";
 
 /** What went wrong, in a few words: an HTTP status when the error has one, else its text. */
 function reason(error) {
@@ -58,18 +53,18 @@ function clamp(value, low, high) {
 export function createDesigns(viewer) {
   // ---- state ---------------------------------------------------------------------------
   // Item = {scene, ring, points, added}: everything one design owns on the globe.
-  //   ring     a Cesium.PolylineCollection (the inertial ring), or null
+  //   ring     a Cesium.PolylineCollection (the inertial ring) given a shade(time), or null
   //   points   a Cesium.PointPrimitiveCollection (the evaluation points), or null
   //   added    whether scene.source is in viewer.dataSources yet
   const loaded = new Map();      // design id -> Promise<Item>; a design is loaded once
   let active = null;             // the Item on the globe, or null before the first show()
   let ticket = 0;                // counts show() calls; only the newest may change the globe
   let pointsWanted = false;      // the toggle; applied to whichever design is active
+  const modelChecks = new Map(); // model URL -> Promise<boolean>; a model file is checked once
 
   // ---- LOAD ------------------------------------------------------------------------------
   // Fetch and build one design. Nothing here touches viewer.clock or viewer.dataSources, so
-  // a load overtaken by a later click cannot disturb the design on screen. The ring and the
-  // points go into viewer.scene.primitives hidden.
+  // a load overtaken by a later click cannot disturb the design on screen.
   async function load(entry, design) {
     let source;
     try {
@@ -97,6 +92,15 @@ export function createDesigns(viewer) {
       bodies: entities(source, design.scene?.bodies, "body", entry),
       sites: entities(source, design.scene?.sites, "site", entry),
     };
+    // The site view (camera.js) stands at the site, which is inside the site's model: at
+    // true scale the model would fill the view.
+    for (const site of scene.sites) {
+      if (site.model) {
+        site.model.distanceDisplayCondition =
+          new Cesium.DistanceDisplayCondition(SITE_MODEL_NEAR_M);
+      }
+    }
+    checkModels(source, epoch);                        // not awaited; see MODELS
     const ring = await buildRing(scene, design);
     const points = buildPoints(scene, design);
     return {scene, ring, points, added: false};
@@ -116,21 +120,88 @@ export function createDesigns(viewer) {
     });
   }
 
+  // ---- MODELS ------------------------------------------------------------------------------
+  // CesiumJS only logs an entity's model that fails to load: the page gets no event and no
+  // rejected promise. So each model file is loaded here once, hidden, and a failure becomes
+  // a warning card. Model.fromGltfAsync rejects for a missing or unreadable file;
+  // Model.errorEvent reports a bad buffer or texture once the scene works on the model.
+  // load() does not wait for any of this.
+  function checkModels(source, time) {
+    for (const entity of source.entities.values) {
+      const uri = entity.model?.uri?.getValue(time);
+      if (!uri) {
+        continue;
+      }
+      modelLoads(Cesium.Resource.createIfNeeded(uri)).then((loads) => {
+        if (!loads) {
+          // Without this CesiumJS would ask for the file again for every design.
+          entity.model = undefined;
+        }
+      });
+    }
+  }
+
+  // Whether the model file loads. Never rejects: a failure is reported here, once per file.
+  function modelLoads(resource) {
+    const href = resource.url;
+    if (!modelChecks.has(href)) {
+      modelChecks.set(href, tryModel(resource).then(() => true, async (cause) => {
+        const {what, hint} = await modelFailure(href, cause);
+        report(new ViewerError("A model is not drawn",
+          `${what} The objects that use it are drawn as points.`,
+          {file: href, hint, cause}), {warning: true});
+        return false;
+      }));
+    }
+    return modelChecks.get(href);
+  }
+
+  // Resolves when CesiumJS has the model ready to draw, rejects with what stopped it.
+  async function tryModel(resource) {
+    // Textures are loaded before the model counts as ready, so a bad one is found here too.
+    const model = await Cesium.Model.fromGltfAsync(
+      {url: resource.clone(), show: false, incrementallyLoadTextures: false});
+    const primitives = viewer.scene.primitives;
+    primitives.add(model);               // hidden, but the scene still works on it each frame
+    try {
+      await new Promise((resolve, reject) => {
+        model.readyEvent.addEventListener(resolve);
+        model.errorEvent.addEventListener(reject);
+      });
+    } finally {
+      primitives.remove(model);          // remove() also destroys it
+    }
+  }
+
+  // {what, hint} for the card. CesiumJS's error carries no HTTP status, so the server is
+  // asked for it; when the file is there, the last line of CesiumJS's message is the cause.
+  async function modelFailure(href, cause) {
+    try {
+      const response = await fetch(href, {method: "HEAD", cache: "no-cache"});
+      if (!response.ok) {
+        return {what: `The server answered HTTP ${response.status} for the model file.`,
+                hint: MODEL_MISSING_HINT};
+      }
+    } catch {
+      return {what: "The request for the model file failed before the server answered.",
+              hint: MODEL_MISSING_HINT};
+    }
+    const detail = String(cause?.message ?? cause).trim().split("\n").pop();
+    return {what: `CesiumJS could not read the model file (${detail}).`,
+            hint: MODEL_DAMAGED_HINT};
+  }
+
   // ---- RING --------------------------------------------------------------------------------
-  // The orbit as a closed curve that keeps still in the inertial frame while the Earth turns
-  // under it; the CZML trail is the Earth-fixed track, which never closes. Here, once per
-  // design: one period of the body's Earth-fixed positions, each rotated to the inertial
-  // frame with the rotation of its own time. Every frame, turnRing() rotates the whole curve
-  // back to the Earth-fixed frame of the current time, which is the frame CesiumJS draws in.
-  // The ring is drawn as chords: at 1440 vertices a chord sags 20 m from the true arc; at 360
-  // the sag is 310 m, which shows when a camera follows the satellite closely.
+  // The orbit as a closed curve that keeps still in the inertial frame; the CZML trail is
+  // the Earth-fixed track, which never closes. Built once per design from one period of
+  // positions, each rotated to the inertial frame of its own time; turnRing() rotates the
+  // curve back every frame. At 1440 vertices a chord sags 20 m from the arc (310 m at 360).
   async function buildRing(scene, design) {
     const specs = design.scene?.bodies ?? [];
     if (specs.length === 0) {
       return null;
     }
-    // preloadIcrf (viewer.js) waits for CesiumJS's Earth orientation tables and resolves
-    // false, after showing a warning card, when they cannot be had. No ring then.
+    // false, after a warning card, when the Earth orientation data did not load: no ring.
     const ready = await preloadIcrf(scene.epoch, scene.source.clock.stopTime, ICRF_PAD_S);
     if (!ready) {
       return null;
@@ -139,6 +210,9 @@ export function createDesigns(viewer) {
     const ring = new Cesium.PolylineCollection();
     const material = Cesium.Material.fromType("Color",
       {color: Cesium.Color.WHITE.withAlpha(RING_ALPHA)});
+    const shadow = Cesium.Material.fromType("PolylineDash",
+      {color: Cesium.Color.WHITE.withAlpha(RING_ALPHA), dashLength: 12});
+    const splits = [];                                 // one per ring: (sun) => sets its arcs
     // Scratch objects for the `result` arguments below.
     const time = new Cesium.JulianDate();
     const fixed = new Cesium.Cartesian3();
@@ -162,30 +236,56 @@ export function createDesigns(viewer) {
         // A new Cartesian3 per vertex: the polyline keeps these objects.
         vertices.push(Cesium.Matrix3.multiplyByVector(rotation, here, new Cesium.Cartesian3()));
       }
-      vertices.push(vertices[0]);                      // close the curve
-      ring.add({positions: vertices, width: RING_WIDTH, material});
+      // Two polylines: the arc in sunlight and the arc where the Earth hides some of the
+      // Sun. The vertices are inertial and so is CesiumJS's Sun, so they compare directly.
+      const lit = ring.add({width: RING_WIDTH, material});
+      const dark = ring.add({width: RING_WIDTH, material: shadow});
+      splits.push((sun) => {
+        const hidden = vertices.map((vertex) => sunFraction(vertex, sun) < 1);
+        // Start at the first hidden vertex after a sunlit one, so that each arc is one run.
+        const first = Math.max(hidden.findIndex((h, j) => h && !hidden.at(j - 1)), 0);
+        const turned = [...vertices.slice(first), ...vertices.slice(0, first + 1)];   // closed
+        let count = 0;
+        while (count < RING_VERTICES && hidden[(first + count) % RING_VERTICES]) {
+          count += 1;
+        }
+        dark.positions = turned.slice(0, count + 1);
+        dark.show = count > 0;
+        lit.positions = turned.slice(count);
+        lit.show = count < RING_VERTICES;
+      });
     });
 
     if (ring.length === 0) {
       ring.destroy();
       return null;
     }
+    // The shadow moves around the ring about 1 deg a day, so turnRing() repeats the split.
+    let shadedAt = null;
+    ring.shade = (time) => {
+      if (shadedAt &&
+          Math.abs(Cesium.JulianDate.secondsDifference(time, shadedAt)) < SHADE_EVERY_S) {
+        return;
+      }
+      shadedAt = Cesium.JulianDate.clone(time);
+      const sun = Cesium.Simon1994PlanetaryPositions.computeSunPositionInEarthInertialFrame(time);
+      splits.forEach((split) => split(sun));
+    };
+    ring.shade(scene.epoch);
     ring.show = false;                                 // show() turns it on
     return viewer.scene.primitives.add(ring);
   }
 
   // ---- POINTS ------------------------------------------------------------------------------
   // The points the objective was evaluated at. design.scene.samples[k] = {body, site, label,
-  // t_s, score, weight, elevation_deg}; the last four are arrays of equal length, and score
-  // is the smooth in-view indicator the objective integrates, 0 to 1. One collection holds
-  // them all, which costs far less than an entity each. The positions are Earth-fixed and
-  // need no per-frame work: a point marks where the satellite is at that sample time.
+  // t_s, score, weight, elevation_deg}; score is the smooth in-view indicator, 0 to 1. One
+  // collection holds them all; the positions are Earth-fixed and need no per-frame work.
   function buildPoints(scene, design) {
     const groups = design.scene?.samples ?? [];
     const points = new Cesium.PointPrimitiveCollection();
     const time = new Cesium.JulianDate();
     const where = new Cesium.Cartesian3();
-    const colour = new Cesium.Color();
+    const color = new Cesium.Color();
 
     for (const group of groups) {
       const position = scene.source.entities.getById(group.body)?.position;
@@ -199,12 +299,12 @@ export function createDesigns(viewer) {
           continue;
         }
         const score = clamp(group.score[i], 0, 1);
-        // The colour ramp of scoreColour() in panel-access.js. add() copies the position and
-        // the colour, so the scratch objects can be reused.
+        // The color ramp of scoreColor() in panel-access.js. add() copies the position and
+        // the color, so the scratch objects can be reused.
         points.add({
           position: here,
           pixelSize: POINT_PIXELS[0] + (POINT_PIXELS[1] - POINT_PIXELS[0]) * score,
-          color: Cesium.Color.fromHsl(50 / 360, 0.95, 0.22 + 0.48 * score, 1.0, colour),
+          color: Cesium.Color.fromHsl(50 / 360, 0.95, 0.22 + 0.48 * score, 1.0, color),
         });
       }
     }
@@ -270,11 +370,10 @@ export function createDesigns(viewer) {
     active = item;
     setVisible(item, true);
 
-    // The clock. Assigning clockTrackedDataSource copies startTime, stopTime, currentTime,
-    // multiplier, clockRange and clockStep from source.clock to viewer.clock and zooms the
-    // timeline. It leaves shouldAnimate alone and does nothing when the source is already
-    // the tracked one. The viewer also does this by itself one tick after a source is added,
-    // which would put the time back at the epoch; assigning it here first makes that a no-op.
+    // The clock. Assigning clockTrackedDataSource copies source.clock to viewer.clock and
+    // zooms the timeline; shouldAnimate is left alone. The viewer also does this by itself
+    // one tick after a source is added, which would put the time back at the epoch;
+    // assigning it here first makes that a no-op.
     viewer.clockTrackedDataSource = item.scene.source;
     if (kept) {
       // The windows differ between designs, hence the clamp. A new JulianDate, because the
@@ -287,14 +386,13 @@ export function createDesigns(viewer) {
   }
 
   // ---- listeners that live as long as the page -------------------------------------------
-  // Both go through errors.listener(): a throw in a function CesiumJS calls every frame stops
+  // All go through errors.listener(): a throw in a function CesiumJS calls every frame stops
   // its render loop, and from a clock listener it does so silently (see viewer.js).
 
   // The ring's positions are inertial, so every frame its modelMatrix is set to the
-  // inertial-to-fixed rotation of the time about to be drawn, which scene.preUpdate passes.
-  // The satellite drifts from its ring by up to 12 m over 15 orbits, likely because the
-  // model's inertial frame is the fixed frame turned by GMST alone while CesiumJS's ICRF also
-  // carries precession and nutation.
+  // inertial-to-fixed rotation of the time about to be drawn. The satellite drifts from its
+  // ring by up to 12 m over 15 orbits, likely because the model's inertial frame is the
+  // fixed frame turned by GMST alone while CesiumJS's ICRF also has precession and nutation.
   const toFixed = new Cesium.Matrix3();
   const turnRing = listener("The orbit ring stopped turning", (scene, time) => {
     const ring = active?.ring;
@@ -305,8 +403,30 @@ export function createDesigns(viewer) {
     if (rotation) {                                    // undefined outside the preloaded dates
       ring.modelMatrix = Cesium.Matrix4.fromRotation(rotation, ring.modelMatrix);
     }
+    ring.shade(time);
   });
   viewer.scene.preUpdate.addEventListener(turnRing);
+
+  // One arrow for the page, from the first body of the design on the globe toward the Sun.
+  // CesiumJS asks for its two ends every frame; undefined hides it.
+  viewer.entities.add({
+    name: "Direction to the Sun",
+    polyline: {
+      positions: new Cesium.CallbackProperty(listener("The Sun arrow failed", (time) => {
+        const body = active?.scene.bodies[0]?.position?.getValue(time);
+        if (!body) {
+          return undefined;
+        }
+        const toSun = Cesium.Cartesian3.subtract(sunFixed(time), body, new Cesium.Cartesian3());
+        Cesium.Cartesian3.normalize(toSun, toSun);
+        Cesium.Cartesian3.multiplyByScalar(toSun, SUN_ARROW_M, toSun);
+        return [body, Cesium.Cartesian3.add(body, toSun, toSun)];
+      }), false),
+      width: 8,
+      arcType: Cesium.ArcType.NONE,
+      material: new Cesium.PolylineArrowMaterialProperty(Cesium.Color.YELLOW),
+    },
+  });
 
   // The CZML clock is LOOP_STOP: past stopTime the time wraps to startTime, and the
   // satellite jumps with it. Clock.onStop is raised exactly at that wrap.

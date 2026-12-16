@@ -20,7 +20,7 @@ const NATURAL_EARTH = "Assets/Textures/NaturalEarthII";   // a folder of the Ces
 // Widgets the page replaces or has no use for. Their buttons would sit hidden under the top
 // bar: camera.js owns "home", and the base layer is chosen here.
 const WIDGETS_OFF = {
-  baseLayerPicker: false,       // also required for the `baseLayer` option to be honoured
+  baseLayerPicker: false,       // also required for the `baseLayer` option to be honored
   geocoder: false,
   homeButton: false,
   sceneModePicker: false,

@@ -694,7 +694,7 @@ def _scene_packets(scene, name, design_kind, model_uris) -> list:
         mask = site.get("mask_deg")
         if mask is not None and 0.5 <= mask < 89.5:
             # An inverted cone standing on the site: its surface is the elevation mask. A
-            # cylinder is centred on its position, so it is lifted by half its length.
+            # cylinder is centered on its position, so it is lifted by half its length.
             radius = MASK_CONE_HEIGHT_M / math.tan(math.radians(mask))
             packets.append(czml.packet(
                 f"{site['id']}/mask", name=f"{site['label']}: {mask:g} deg elevation mask",

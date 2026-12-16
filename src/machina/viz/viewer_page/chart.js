@@ -5,7 +5,7 @@
 //     lines:  [{x, y, color, width, dash}],           // polylines; dash: "5 3" or none
 //     areas:  [{x, y, base, color, below}],           // filled between y and base where
 //                                                     // y > base (below: where y < base)
-//     points: [{x, y, colors, r, stroke, strokeWidth}],   // colors: one CSS colour per
+//     points: [{x, y, colors, r, stroke, strokeWidth}],   // colors: one CSS color per
 //                                                     // point; stroke: a ring round each
 //     bands:  [{x0, x1, color, title}],               // vertical spans
 //     rules:  [{y, color, dash, label, align}],       // horizontal lines; the label sits

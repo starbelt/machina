@@ -34,9 +34,9 @@ const STEP_MS = 600;             // how long each iterate stays up while playing
 const CHART_HEIGHT = 104;        // pixels
 const LOG_FLOOR = -16;           // log10 of the smallest error drawn; an exact 0 is drawn here
 
-// The colour of each kind of design, as on the globe (machina.viz.viewer._COLORS) and in
+// The color of each kind of design, as on the globe (machina.viz.viewer._COLORS) and in
 // the top bar (style.css: --initial, --accent, --iterate).
-const COLOURS = {initial: "#ffa500", solution: "#00ffff", iterate: "#bea0ff"};
+const COLORS = {initial: "#ffa500", solution: "#00ffff", iterate: "#bea0ff"};
 // Legend names. "start" and not "initial guess": each chart head has to fit on one line, and
 // the rule on the chart says "start" as well.
 const KIND_NAMES = {initial: "start", iterate: "iterate", solution: "solution"};
@@ -85,10 +85,10 @@ function extent(...lists) {
 }
 
 /** A legend entry: a square (or, with `line`, a short line in that style) and a name. */
-function key(colour, text, {line = null, title = null} = {}) {
+function key(color, text, {line = null, title = null} = {}) {
   const mark = line === null
-    ? h("i", {style: `background: ${colour}`})
-    : h("i", {class: "line", style: `border-top: 2px ${line} ${colour}`});
+    ? h("i", {style: `background: ${color}`})
+    : h("i", {class: "line", style: `border-top: 2px ${line} ${color}`});
   return h("span", {title}, mark, text);
 }
 
@@ -105,8 +105,8 @@ export function createIteratesPanel(root, {log, designs, spec, start = null, chi
   // The kind of the design that draws iterate k, or null when it has none.
   const kindOf = (k) => (log.design[k] === null ? null
     : entries.get(log.design[k])?.kind ?? "iterate");
-  const dotColours = iterate.map((k) => (kindOf(k) === null ? NOT_DRAWN
-    : COLOURS[kindOf(k)] ?? COLOURS.iterate));
+  const dotColors = iterate.map((k) => (kindOf(k) === null ? NOT_DRAWN
+    : COLORS[kindOf(k)] ?? COLORS.iterate));
 
   // ---- state ---------------------------------------------------------------------------
   let current = null;       // the iterate the readout and the cursors are on, or null when
@@ -158,7 +158,7 @@ export function createIteratesPanel(root, {log, designs, spec, start = null, chi
         h("div", {class: "chart-head"},
           h("h2", {text: spec.label}),
           h("div", {class: "legend"},
-            kinds.map((kind) => key(COLOURS[kind], KIND_NAMES[kind])))),
+            kinds.map((kind) => key(COLORS[kind], KIND_NAMES[kind])))),
         gainBox),
       hasErrors && h("div", {},
         h("div", {class: "chart-head"},
@@ -203,13 +203,13 @@ export function createIteratesPanel(root, {log, designs, spec, start = null, chi
       // The gain, shaded: between the curve and the start, on the side that is better.
       areas: [{x: iterate, y: log.headline, base, color: GAIN_FILL,
                below: spec.sense === "minimize"}],
-      rules: [{y: base, color: COLOURS.initial, label: `start ${formatHeadline(spec, base)}`}],
-      lines: [{x: iterate, y: log.headline, color: COLOURS.iterate, width: 1.6}],
+      rules: [{y: base, color: COLORS.initial, label: `start ${formatHeadline(spec, base)}`}],
+      lines: [{x: iterate, y: log.headline, color: COLORS.iterate, width: 1.6}],
       points: [{x: dotted, y: dotted.map((i) => log.headline[i]),
-                colors: dotted.map((i) => dotColours[i]), r: 2.6}],
+                colors: dotted.map((i) => dotColors[i]), r: 2.6}],
     };
     if (k !== null && log.headline[k] !== null) {
-      data.points.push({x: [k], y: [log.headline[k]], colors: [dotColours[k]], r: 4.5,
+      data.points.push({x: [k], y: [log.headline[k]], colors: [dotColors[k]], r: 4.5,
                         stroke: RING, strokeWidth: 1.5});
     }
     return data;
@@ -218,17 +218,17 @@ export function createIteratesPanel(root, {log, designs, spec, start = null, chi
   function errorData(k) {
     const data = {rules: [], lines: [], points: []};
     if (tolerance !== null) {
-      // Labelled on the chart, at the left: on the right the two lines end close to it.
+      // Labeled on the chart, at the left: on the right the two lines end close to it.
       data.rules.push({y: tolerance, color: TOLERANCE, dash: "1 3", align: "left",
                        label: `tolerance ${num(log.tolerance, 1)}`});
     }
-    for (const [series, colour, dash] of [[primal, PRIMAL, "5 3"], [dual, DUAL, null]]) {
+    for (const [series, color, dash] of [[primal, PRIMAL, "5 3"], [dual, DUAL, null]]) {
       if (!series) {
         continue;
       }
-      data.lines.push({x: iterate, y: series, color: colour, width: dash ? 1.3 : 1.6, dash});
+      data.lines.push({x: iterate, y: series, color, width: dash ? 1.3 : 1.6, dash});
       if (k !== null && series[k] !== null) {
-        data.points.push({x: [k], y: [series[k]], colors: [colour], r: 3.5,
+        data.points.push({x: [k], y: [series[k]], colors: [color], r: 3.5,
                           stroke: "#000000", strokeWidth: 1});
       }
     }
@@ -344,7 +344,7 @@ export function createIteratesPanel(root, {log, designs, spec, start = null, chi
     current = k === -1 ? null : k;
     if (chip) {
       chip.replaceChildren(
-        h("i", {style: `background: ${COLOURS[design.kind] ?? COLOURS.iterate}`}),
+        h("i", {style: `background: ${COLORS[design.kind] ?? COLORS.iterate}`}),
         design.label);
     }
     paint();

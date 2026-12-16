@@ -2,13 +2,14 @@
 
 Author: Nathan Collins
 
-Virginia Tech AOE 5984, Computer-Aided Space Mission Analysis, Fall 2026, Final Part 1.
-Submitted to the Cesium Certified Developer Program (CesiumJS).
+Virginia Tech AOE 5984, Computer-Aided Space Mission Analysis, Fall 2026, Final Part 2.
+Submitted to the Cesium Certified Developer Program (CesiumJS). The changes since Part 1 are
+in the [Addendum](#addendum-final-part-2).
 
 | Item | Location |
 |---|---|
 | Demonstration | https://starbelt.github.io/machina/ |
-| Repository | https://github.com/starbelt/machina, branch `viz-cesium-prototype` |
+| Repository | https://github.com/starbelt/machina, branch `viz-cesium-viewer-2` (Part 1: branch `viz-cesium-prototype`) |
 | Page source | [`src/machina/viz/viewer_page/`](../../src/machina/viz/viewer_page/) |
 | Bundle writer | [`src/machina/viz/viewer.py`](../../src/machina/viz/viewer.py) |
 | Example | [`examples/coverage_viewer.py`](../../examples/coverage_viewer.py) |
@@ -25,8 +26,9 @@ assignments and the CesiumJS examples display a scenario that the author defines
 application displays the output of an optimization. One Python call after a solve writes a
 folder of static files. A CesiumJS page reads the folder and shows the problem statement, the
 design on a globe with a clock, the access analysis for the ground site, and each iterate of
-the solver. The reported analysis values come from the model that the solver optimized, so the
-display can be used to check the model and the result.
+the solver. The reported access values come from the model that the solver optimized, so the
+display can be used to check the model and the result. The page also computes the direction
+to the Sun and the eclipse intervals of the satellite.
 
 ## Project Narrative
 
@@ -59,9 +61,9 @@ The page has these parts.
 | Part | Content |
 |---|---|
 | Top bar | Title. Time in view of the initial guess and of the displayed design. Design tabs. Camera buttons |
-| Globe | Site with the elevation mask as a cone. Satellite track with a one-period trail. Orbit ring in the inertial frame. Link line between site and satellite inside the visit windows. Optional evaluation points of the objective, coloured by score |
+| Globe | Site with the elevation mask as a cone. Satellite track with a one-period trail. Orbit ring in the inertial frame, dashed on the arc in the Earth's shadow. Arrow from the satellite toward the Sun. Link line between site and satellite inside the visit windows. Optional evaluation points of the objective, colored by score |
 | Problem panel | Statement and formula. Decision variables with bounds. Constraints with value, bounds, active flag and multiplier. Derived orbit elements. Fixed parameters. Solver status |
-| Access panel | Elevation against time with the mask and the time in view shaded. Pass statistics. Look angles at the clock time. List of passes; a click moves the clock to the pass |
+| Access panel | Elevation against time with the mask, the time in view shaded and the eclipses as bands. Pass and eclipse statistics. Look angles and the Sun fraction at the clock time. List of passes with the sunlit share of each; a click moves the clock to the pass |
 | Iterates panel | Slider and Play over the solver iterates. Objective against iteration. IPOPT `inf_pr` and `inf_du` against iteration with the tolerance |
 | Error cards | One card per failure, with the file and a corrective action where known |
 
@@ -74,6 +76,7 @@ The page has these parts.
 5. Report every failure on the page.
 6. Meet the CesiumJS project requirements of the Cesium Certified Developer Program.
 7. Resolve the review items of the midterm version.
+8. Final Part 2: make at least three improvements. See the [Addendum](#addendum-final-part-2).
 
 Midterm review items:
 
@@ -95,8 +98,9 @@ Steps, in the order built:
 | 3. Access analysis | After the solve: ephemeris on a 30 s grid, elevation, azimuth, range, visit windows, pass statistics. numpy only | `astro/access.py` |
 | 4. Iterate recorder | `problem.build(record=True)` registers an `nlpsol` iteration callback. The result carries each iterate in physical units with IPOPT `inf_pr`, `inf_du` and `mu` | `solver/recorder.py` |
 | 5. Bundle writer and server | `export`, `show`, `serve`. Each component can define `viz_scene(path, values)` to describe its part of the scene; the writer imports no orbit code | `viz/viewer.py`, `viz/czml.py` |
-| 6. Page | 12 ES modules, no framework, no build step. CesiumJS 1.133 from the Cesium CDN | `viz/viewer_page/` |
+| 6. Page | 13 ES modules, no framework, no build step. CesiumJS 1.133 from the Cesium CDN | `viz/viewer_page/` |
 | 7. Deployment | On push, GitHub Actions solves the problem, writes the bundle, checks every file that the manifest names, and deploys to GitHub Pages | `.github/workflows/pages.yml` |
+| 8. Part 2 improvements | Model file check. Sun direction and eclipses. Site view correction. See the Addendum | `viz/viewer_page/designs.js`, `viz/viewer_page/sun.js` |
 
 Problems found and their resolutions:
 
@@ -110,6 +114,9 @@ Problems found and their resolutions:
 | An exception in the `nlpsol` iteration callback stops IPOPT with `User_Requested_Stop` and raises no Python error | The recorder only copies data. `solve()` raises after the solver returns |
 | An earlier, unscaled coverage problem converged only with a loosened IPOPT tolerance and stopped 23 % short of the optimum | `p` is scaled by the Earth radius and the altitude constraints by its square. The default tolerance is kept |
 | The IPOPT iteration count depends on the CasADi build: 29 with 3.7.2 and 21 with 3.8.1 on Windows, 18 on the GitHub Actions runner (Linux). The optimum is the same | No test and no page element depends on the count |
+| Part 2. CesiumJS draws an entity model in `ModelVisualizer`, which catches a failed load and writes it to the console only. The page gets no event and no rejected promise | The page loads each model file once itself with `Model.fromGltfAsync`, hidden, and reports a failure as a warning card |
+| Part 2. The Site camera stands 2 m above the site. The site model is 22 m tall at true scale, so the camera was inside it and the model hid the satellite and the link line | Each site model has a `DistanceDisplayCondition` with a near distance of 100 m |
+| Part 2. `Transforms.computeIcrfToFixedMatrix` returns `undefined` until the Earth orientation data has loaded | Until then the Sun direction uses `Transforms.computeTemeToPseudoFixed`, which needs no data. The two differ by about 0.4 deg in 2026 |
 
 ### Result
 
@@ -127,6 +134,10 @@ Problems found and their resolutions:
 | Inclination | 51.60 deg | 56.38 deg |
 | RAAN | 240.00 deg | 234.29 deg |
 | Period | 94.6 min | 110.6 min |
+| Time in eclipse, Sun partly or fully hidden | 36.42 % | 28.75 % |
+| Time in umbra, Sun fully hidden | 36.09 % | 28.36 % |
+| Eclipses | 16 | 15 |
+| Longest eclipse | 34 min 31 s | 31 min 57 s |
 
 - IPOPT status: `Solve_Succeeded`, 29 iterations (CasADi 3.7.2, Windows). The public
   demonstration is solved on the GitHub Actions runner in 18 iterations and reaches the
@@ -141,8 +152,14 @@ Problems found and their resolutions:
   The example asserts this.
 - Look angles computed in the browser from entity positions agree with the Python series at
   its sample times within 0.00014 deg in elevation, 0.0011 deg in azimuth and 3 m in range.
+- The eclipse values are computed in the page, not in the model (Part 2). The Sun fraction
+  equals the course script `sun_frac_visible.py` on 20 test vectors to 6 decimals. The
+  eclipse and umbra intervals of the solution start and end within 0.11 s of values
+  recomputed in Python from the bundle positions with the course scripts.
+- Sunlit share of the nine passes of the solution, in percent: 41, 10, 100, 100, 100, 100,
+  76, 42, 11.
 - The bundle for this solve has 30 designs (initial guess, solution, 28 intermediate
-  iterates) in 81 files, 24.9 MB.
+  iterates) in 82 files, 24.9 MB.
 - Two processes write byte-identical bundles. A test asserts this.
 
 Program requirements (CesiumJS/ion):
@@ -150,22 +167,22 @@ Program requirements (CesiumJS/ion):
 | Requirement | Evidence |
 |---|---|
 | Modern JavaScript | ES modules, `async`/`await`, no framework, no build step |
-| All errors handled | `errors.js`. See Error handling below.|
-| Time-dynamic data | CZML sampled positions over 15 orbits, link line shown by interval, clock-driven readout, iterate playback |
+| All errors handled | `errors.js`. See Error handling below. Part 2 adds the model file check |
+| Time-dynamic data | CZML sampled positions over 15 orbits, link line shown by interval, clock-driven readout, iterate playback, Sun arrow and shadowed arc that follow the clock |
 | Advanced camera control | Four camera modes in three reference frames, and the Next pass action |
-| Geospatial analysis | Elevation, azimuth, range, visit windows and the mask: computed in Python, and recomputed in the browser at the clock time |
-| API integration | `CzmlDataSource`, ion world imagery and terrain with a fallback provider, `Clock` and `Scene` events, primitive collections, `Transforms` |
+| Geospatial analysis | Elevation, azimuth, range, visit windows and the mask: computed in Python, and recomputed in the browser at the clock time. Sun direction, Sun fraction and eclipse intervals: computed in the browser |
+| API integration | `CzmlDataSource`, ion world imagery and terrain with a fallback provider, `Clock` and `Scene` events, primitive collections, `Transforms`, `Model`, `Simon1994PlanetaryPositions` |
 
 ### Next Steps
 
-1. Final Part 2: process the review of the Cesium team.
-2. Sun vector, eclipse intervals and sun visibility (Assignments 4 and 5).
+1. Process the review of the Cesium team. None has been received as of 2026-12-15.
+2. Move the Sun and eclipse computation from the page into machina. The bundle then carries the eclipse intervals, and a problem can use them in an objective or a constraint.
 3. Ground track, visibility footprint, link budget and bitrate (Assignments 7 and 8).
 4. Study view: a table of designs from a parameter sweep. `manifest.files.table` is reserved. This is already a capability in machina that I want to being able to visualize beyond just optimization.
 5. Several satellites and several sites in one problem. I need to further develop machina.
 6. J2 perturbation or other higher-order orbital dynamics in the model.
 7. A long-run coverage objective that needs no sampling. This is hard to do in combination with 6. but with Keplerian-only it's possible to not have a strict epoch.
-8. Show a card when a model file fails to load. CesiumJS logs this to the console only.
+8. Site view: stop drawing the elevation mask cone. The camera is inside the cone, which tints the sky.
 9. Reduce the bundle size. Each design CZML repeats the elevation and range series of its JSON file. Nitpicky thing.
 
 
@@ -196,12 +213,16 @@ flowchart LR
         J["bundle.js<br/>fetch, schema check"]
         K["panel-problem.js<br/>panel-access.js<br/>panel-iterates.js"]
         L["viewer.js<br/>Viewer, ion, fallback"]
-        M["designs.js<br/>CzmlDataSource, ring, points"]
+        M["designs.js<br/>CzmlDataSource, ring, points,<br/>model check, Sun arrow"]
         N["camera.js<br/>access-live.js"]
+        S["sun.js<br/>Sun direction, eclipses"]
         I --> J
         I --> K
         I --> L --> M --> N
-        N -- "time, look angles" --> K
+        I --> S
+        M --> S
+        N --> S
+        N -- "time, look angles, Sun fraction" --> K
         K -- "seek, select" --> I
     end
     C --> F
@@ -228,7 +249,7 @@ Every design has the same two files, so the page displays all of them the same w
 | `config.js` | The Cesium ion token. Generated. Never committed |
 | `models/` | glTF files copied by role |
 
-Times in a scene are seconds after the epoch. Angles are degrees. Lengths are kilometres.
+Times in a scene are seconds after the epoch. Angles are degrees. Lengths are kilometers.
 Files are byte-stable: sorted keys, rounded floats, LF line ends, no timestamp, no absolute
 path. `bundle.js` refuses a file whose `schema` is not 1.
 
@@ -254,24 +275,27 @@ path. `bundle.js` refuses a file whose `schema` is not 1.
 | `bundle.js` | no | Fetch and validate bundle files |
 | `errors.js` | no | `ViewerError`, `report`, `guard`, `listener`, status line |
 | `viewer.js` | yes | `Cesium.Viewer`, ion token, imagery and terrain, fallback, ICRF preload |
-| `designs.js` | yes | Load a design CZML, swap designs, orbit ring, evaluation points, clock loop note |
+| `designs.js` | yes | Load a design CZML, swap designs, orbit ring with its shadowed arc, Sun arrow, evaluation points, clock loop note, model file check |
 | `camera.js` | yes | Camera modes and the Next pass action |
-| `access-live.js` | yes | Clock listener; look angles at the clock time; clock seek |
+| `access-live.js` | yes | Clock listener; look angles and Sun fraction at the clock time; clock seek |
+| `sun.js` | yes | Sun position, Sun fraction, eclipse intervals |
 | `panel-problem.js` | no | Problem panel |
 | `panel-access.js` | no | Access panel |
 | `panel-iterates.js` | no | Iterates panel |
 | `chart.js` | no | SVG chart: lines, areas, points, bands, rules, cursor |
 | `format.js` | no | Number, time and bound formats; DOM helper |
 
-The panels are DOM and SVG only. Only four modules call CesiumJS.
+The panels are DOM and SVG only. Only five modules call CesiumJS.
 
 ### CesiumJS API use
 
 | Purpose | API |
 |---|---|
 | Viewer and data | `Viewer`, `Ion.defaultAccessToken`, `ImageryLayer.fromWorldImagery`, `Terrain.fromWorldTerrain`, `TileMapServiceImageryProvider.fromUrl`, `EllipsoidTerrainProvider`, `ImageryLayer.errorEvent`, `Terrain.errorEvent` |
-| Scene content | `CzmlDataSource.load`, `SampledPositionProperty.getValue`, `PolylineCollection`, `PointPrimitiveCollection`, `Material.fromType` |
-| Frames | `Transforms.preloadIcrfFixed`, `Transforms.computeIcrfToFixedMatrix`, `Transforms.computeFixedToIcrfMatrix`, `Transforms.eastNorthUpToFixedFrame` |
+| Scene content | `CzmlDataSource.load`, `SampledPositionProperty.getValue`, `PolylineCollection`, `PointPrimitiveCollection`, `Material.fromType`, `CallbackProperty`, `PolylineArrowMaterialProperty` |
+| Models | `Model.fromGltfAsync`, `Model.readyEvent`, `Model.errorEvent`, `Resource.createIfNeeded`, `DistanceDisplayCondition` |
+| Sun | `Simon1994PlanetaryPositions.computeSunPositionInEarthInertialFrame` |
+| Frames | `Transforms.preloadIcrfFixed`, `Transforms.computeIcrfToFixedMatrix`, `Transforms.computeFixedToIcrfMatrix`, `Transforms.computeTemeToPseudoFixed`, `Transforms.eastNorthUpToFixedFrame` |
 | Camera | `Camera.flyTo`, `Camera.setView`, `Camera.lookAtTransform`, `Viewer.trackedEntity`, `Entity.viewFrom`, `ScreenSpaceCameraController.enableInputs` |
 | Time and events | `Clock.onTick`, `Clock.onStop`, `Clock.multiplier`, `Scene.preUpdate`, `Scene.postUpdate`, `Scene.renderError`, `JulianDate` |
 | Terrain query | `Globe.getHeight` |
@@ -281,7 +305,7 @@ The panels are DOM and SVG only. Only four modules call CesiumJS.
 | Mode | Frame | Method |
 |---|---|---|
 | Home | Earth-fixed | `camera.flyTo` to a point above the site. Mouse input is free |
-| Site | Site horizon | Each frame, `camera.setView` at the site, 2 m above the higher of the site height and the terrain, with heading = azimuth and pitch = elevation of the satellite. Mouse input is off |
+| Site | Site horizon | Each frame, `camera.setView` at the site, 2 m above the higher of the site height and the terrain, with heading = azimuth and pitch = elevation of the satellite. Mouse input is off. The site model is not drawn within 100 m of the camera |
 | Track | Moves with the satellite | `viewer.trackedEntity` with `viewFrom` 9000 km behind and 6000 km above |
 | Inertial | ICRF | Each frame, `camera.lookAtTransform` with the ICRF-to-fixed rotation. The Earth turns under the camera |
 | Next pass | Action | Sets the clock 60 s before the next rise, sets the clock multiplier to 30, selects Site |
@@ -304,6 +328,7 @@ still work: without the globe the panels remain; without a design file the globe
 | Render loop stopped (`Scene.renderError`) | Card |
 | Exception in a clock or scene listener | Card, once per distinct message. The listener stays registered; the render loop continues |
 | Design file failed to load | Card. The previous design stays on the globe |
+| Model file missing, unreachable or unreadable | Warning card with the URL, the cause and the corrective action, once per file. The entity keeps its point and label |
 | Uncaught error or unhandled promise rejection | Card (`window` `error` and `unhandledrejection` handlers) |
 
 ### Time and frames
@@ -312,7 +337,21 @@ still work: without the globe the panels remain; without a design file the globe
 - Model ECI: the Earth-fixed axes rotated about z by GMST. No precession or nutation.
 - Export: positions in the Earth-fixed frame, written to CZML as `FIXED`. No conversion in
   the page.
-- CesiumJS ICRF is used for the orbit ring and the Inertial camera only.
+- CesiumJS ICRF is used for the orbit ring, the Inertial camera and the Sun.
+
+### Sun and eclipses
+
+Computed in the page by `sun.js`. The model and the bundle carry no Sun data.
+
+| Quantity | Method |
+|---|---|
+| Sun position | `Simon1994PlanetaryPositions.computeSunPositionInEarthInertialFrame`, rotated to the Earth-fixed frame with the ICRF-to-fixed matrix. This is the Sun that lights the CesiumJS globe |
+| Sun fraction | Fraction of the solar disk that the Earth does not cover, as seen from the satellite: 1 in sunlight, 0 in umbra. Overlap area of two disks, from their angular radii and the angle between their centers. Same method as the course script `sun_frac_visible.py` |
+| Eclipse intervals | Eclipse: Sun fraction below 1. Umbra: Sun fraction 0. The window is searched in 30 s steps and each start and end is bisected to 0.1 s |
+| Shadowed arc of the orbit ring | Ring vertices with Sun fraction below 1, in the inertial frame. Recomputed every 600 s of scene time |
+
+Assumptions: spherical Earth of radius 6378.137 km, no atmosphere, uniform solar disk of
+radius 695 700 km.
 
 ## Supporting Documents
 
@@ -329,6 +368,8 @@ https://starbelt.github.io/machina/
 | Solution, all panels | [`img/overview.png`](img/overview.png), at the top of this document |
 | Iterate 3 selected on the slider | [`img/iterates.png`](img/iterates.png), above |
 | Screen recording | `img/viewer.mp4`, in the submission archive only. The file is 179 MB and is not stored in the repository |
+
+The images and the recording were made for Part 1 and do not show the Part 2 additions.
 
 ### Run locally
 
@@ -362,3 +403,69 @@ copyright. They are not in the git history.
 ### AI use
 
 I used Claude Code to help me write code and documentation for this project, the same way I did for the midterm assignment. I specified requirements, the problem formulation (both for the original design of machina and for this viewer module), the behavior of every module, and verified and wrote code myself. 
+
+## Addendum: Final Part 2
+
+### Feedback from the Cesium team
+
+None received as of 2026-12-15. Part 2 therefore makes three improvements, as the assignment
+specifies for this case.
+
+### Improvements
+
+| # | Improvement | Files in `viz/viewer_page/` |
+|---|---|---|
+| 1 | Report a model file that fails to load | `designs.js` |
+| 2 | Sun direction and eclipses | `sun.js` (new), `designs.js`, `access-live.js`, `panel-access.js`, `app.js` |
+| 3 | Site view: do not draw the site model around the camera | `designs.js` |
+
+#### 1. Report a model file that fails to load
+
+- Motivation: the program requires that all errors are handled. CesiumJS draws an entity
+  model in `ModelVisualizer`, which catches a failed load and writes it to the console only.
+  The page got no event and no rejected promise. A bundle copied without its `models/`
+  folder showed points and no message. The Part 1 README listed this as Next Steps item 8.
+- Change: the page loads each model file once itself, with `Model.fromGltfAsync` and
+  `show: false`, and keeps it in `scene.primitives` until `readyEvent` or `errorEvent`. A
+  failure gives one warning card per file with the URL, the cause and the corrective action.
+  For the cause, the page asks the server for the HTTP status with a `HEAD` request. The
+  model is removed from the entity, which keeps its point and label.
+- Check: a missing file (HTTP 404), a file that is not glTF, a truncated file, and a valid
+  file with a bad texture each give one card. A file used by several designs is requested
+  once and reported once. Valid files give no card.
+
+#### 2. Sun direction and eclipses
+
+- Motivation: eclipse time sets the battery and solar array size of a design. Part 1
+  displayed access only. The Part 1 README listed this as Next Steps item 2 (Assignments 4
+  and 5).
+- Change: `sun.js` computes the Sun position, the Sun fraction and the eclipse intervals.
+  See [Sun and eclipses](#sun-and-eclipses). Globe: an arrow from the satellite toward the
+  Sun; the arc of the orbit ring in the Earth's shadow is dashed. Access panel: share of the
+  window in eclipse and in umbra, number of eclipses, longest eclipse, eclipse bands on the
+  elevation chart, sunlit share of each pass, Sun fraction at the clock time.
+- Scope: computed in the page only. The model and the bundle are unchanged. This is an
+  exception to goal 4. Next Steps item 2 removes it.
+- Check: the Sun fraction equals the course script `sun_frac_visible.py` on 20 test vectors
+  to 6 decimals. The Sun direction in the Earth-fixed frame differs from the course scripts
+  by 0.006 deg. The eclipse and umbra intervals of the solution start and end within 0.11 s
+  of values recomputed in Python from the bundle positions with the course scripts.
+- Result: the solution is in eclipse for 28.75 % of the window. The initial guess is in
+  eclipse for 36.42 %.
+
+#### 3. Site view: do not draw the site model around the camera
+
+- Motivation: a defect in Part 1. The Site camera stands 2 m above the site. The site model
+  is 20 m wide and 22 m tall at true scale, so the camera was inside it. The model hid the
+  satellite and the link line. The Next pass action ends in this view.
+- Change: each site model has a `DistanceDisplayCondition` with a near distance of 100 m.
+  CesiumJS does not draw the model from the Site view and draws it from the other views.
+- Check: the Site view during pass 1 of the solution shows the satellite, its label, the
+  link line and the orbit ring. The Home view shows the site model.
+- Not changed: the Site camera is inside the translucent mask cone, which tints the sky.
+  This is Next Steps item 8.
+
+### Other changes
+
+The comments in the page modules are shorter. The viewer files use American spelling. The
+page behaves the same.

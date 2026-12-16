@@ -4,12 +4,12 @@ machina.viz.czml -- CZML packets as plain dicts, and a byte-stable writer.
 CZML is Cesium's JSON scene format: an array of packets, the first describing
 the document (version and clock), every other one describing one entity.
 Property names follow https://github.com/AnalyticalGraphicsInc/czml-writer/wiki/Packet.
-Lengths are metres; times are ``datetime`` (naive means UTC) or seconds after
+Lengths are meters; times are ``datetime`` (naive means UTC) or seconds after
 an epoch. An orbit ring is a :func:`path`, not a :func:`polyline`: CesiumJS
 ignores ``referenceFrame`` on polyline positions but draws a path in the frame
 of the entity's position.
 
-The writer sorts keys, rounds floats to six decimals, normalises ``-0.0`` and
+The writer sorts keys, rounds floats to six decimals, normalizes ``-0.0`` and
 writes LF, so two runs of the same scene give the same bytes.
 """
 
@@ -157,7 +157,7 @@ def packet(id, *, name=None, parent=None, availability=None, description=None, s
 
 def sampled_position(epoch, t_s, xyz_m, *, frame="INERTIAL", algorithm="LAGRANGE",
                      degree=5) -> dict:
-    """A time-tagged position: ``t_s`` seconds after ``epoch``, ``xyz_m`` rows of metres.
+    """A time-tagged position: ``t_s`` seconds after ``epoch``, ``xyz_m`` rows of meters.
 
     ``xyz_m`` is any ``(N, 3)`` sequence, a numpy array included. Times must
     increase strictly. CesiumJS interpolates between samples with the named
@@ -194,7 +194,7 @@ def constant_position(xyz_m, *, frame="INERTIAL") -> dict:
 
 
 def cartographic_position(lon_deg, lat_deg, height_m=0.0) -> dict:
-    """A position on the WGS84 ellipsoid: longitude, latitude in degrees, height in metres."""
+    """A position on the WGS84 ellipsoid: longitude, latitude in degrees, height in meters."""
     lon, lat, height = float(lon_deg), float(lat_deg), float(height_m)
     if not -180.0 <= lon <= 360.0 or not -90.0 <= lat <= 90.0:
         raise ValueError(
@@ -211,11 +211,11 @@ def reference_position(entity_id) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Colours
+# Colors
 # ---------------------------------------------------------------------------
 
 def rgba(r, g, b, a=255) -> dict:
-    """A colour as CZML spells it, four integers in ``[0, 255]``."""
+    """A color as CZML spells it, four integers in ``[0, 255]``."""
     values = []
     for name, v in zip("rgba", (r, g, b, a)):
         if isinstance(v, bool) or not isinstance(v, numbers.Real) or v != int(v):
@@ -228,10 +228,10 @@ def rgba(r, g, b, a=255) -> dict:
 
 
 def lerp_color(value, low, high) -> dict:
-    """The colour ``value`` of the way from ``low`` to ``high``, ``value`` clamped to ``[0, 1]``.
+    """The color ``value`` of the way from ``low`` to ``high``, ``value`` clamped to ``[0, 1]``.
 
     ``low`` and ``high`` are :func:`rgba` dicts or 3- or 4-tuples. A two-stop
-    ramp is enough to colour sample points by a ``[0, 1]`` indicator.
+    ramp is enough to color sample points by a ``[0, 1]`` indicator.
     """
     lo, hi = _components(low), _components(high)
     u = min(1.0, max(0.0, float(value)))
@@ -311,7 +311,7 @@ def model(uri, *, scale=1.0, minimum_pixel_size=64, maximum_scale=None, show=Tru
 
 def cylinder(length_m, top_radius_m, bottom_radius_m, color, *, outline=True, outline_color=None,
              slices=64) -> dict:
-    """A cylinder or cone, its axis along the local vertical, **centred** on the entity position.
+    """A cylinder or cone, its axis along the local vertical, **centered** on the entity position.
 
     To stand it on the ground, place the entity at height ``length_m / 2``. An
     elevation mask of ``e`` degrees around a ground station is the inverted
@@ -336,7 +336,7 @@ def cylinder(length_m, top_radius_m, bottom_radius_m, color, *, outline=True, ou
 
 
 def polyline(positions_m, color, *, width=2.0, arc_type="NONE") -> dict:
-    """A line through Earth-**fixed** points (rows of metres), straight in 3D by default.
+    """A line through Earth-**fixed** points (rows of meters), straight in 3D by default.
 
     CesiumJS ignores ``referenceFrame`` on polyline positions, so this is for
     things attached to the Earth (axes, ground tracks); an orbit ring is a
@@ -498,7 +498,7 @@ def _components(color) -> tuple:
     if len(values) == 3:
         values += (255,)
     if len(values) != 4:
-        raise ValueError(f"czml: a colour is an rgba dict or a 3- or 4-tuple, got {color!r}")
+        raise ValueError(f"czml: a color is an rgba dict or a 3- or 4-tuple, got {color!r}")
     return values
 
 
@@ -507,7 +507,7 @@ def _color(color) -> dict:
 
 
 def _clean(value):
-    """Round floats, normalise ``-0.0``, unpack numpy, refuse NaN and infinity."""
+    """Round floats, normalize ``-0.0``, unpack numpy, refuse NaN and infinity."""
     if isinstance(value, bool):
         return value
     if isinstance(value, numbers.Integral):

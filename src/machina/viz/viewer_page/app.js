@@ -1,15 +1,14 @@
-// app.js -- boot order, design selection, and the last line of defence for errors.
+// app.js -- boot order, design selection, and the last line of defense for errors.
 //
-//   1. the bundle: manifest.json and problem.json (bundle.js); without them nothing is shown
-//   2. the panels: problem and access, which need no globe, and the iterates panel when
-//      the bundle has the solver's iterates (a solve built with record=True)
-//   3. the globe: viewer.js, then designs.js, camera.js and access-live.js on top of it;
-//      any of them failing is reported and the rest of the page keeps working
+//   1. the bundle: manifest.json and problem.json; without them nothing is shown
+//   2. the panels: problem and access, and iterates when the bundle has the solver's log
+//   3. the globe: viewer.js, then designs.js, camera.js and access-live.js; one of them
+//      failing is reported and the rest of the page keeps working
 //   4. the default design
 //
 // A design is one point in decision space (the initial guess, the solution, an iterate).
-// Selecting one loads its JSON for the panels and hands its CZML to designs.js for the
-// globe. The tabs and the iterate slider both select through select().
+// The tabs and the iterate slider both select through select(), which loads the design's
+// JSON for the panels and hands its CZML to designs.js.
 
 import * as bundle from "./bundle.js";
 import * as errors from "./errors.js";
@@ -21,6 +20,7 @@ import {createViewer} from "./viewer.js";
 import {createDesigns} from "./designs.js";
 import {installCameras} from "./camera.js";
 import {installLive} from "./access-live.js";
+import {eclipses} from "./sun.js";
 
 const state = {
   manifest: null, problem: null,
@@ -71,7 +71,7 @@ function fillHeadline(design) {
     parts.push(h("span", {class: "number from", text: formatHeadline(spec, start.headline)}),
                h("span", {class: "label", text: "→"}));
   }
-  // The number wears the colour of its design on the globe.
+  // The number wears the color of its design on the globe.
   const tone = {initial: "from", solution: "to"}[design.kind] ?? "iterate";
   parts.push(h("span", {class: `number ${tone}`, text: formatHeadline(spec, design.headline)}),
              h("span", {class: "label", text: spec.unit}));
@@ -105,6 +105,7 @@ async function select(id) {
       const scene = await state.designs.show(entry, design);
       if (ticket !== state.ticket) { return; }
       state.scene = scene;
+      panels.access.setSun(scene.sun ??= eclipses(scene));   // computed once per design
     }
   } catch (error) {
     errors.report(error, {title: `${entry.label} could not be shown`});
