@@ -9,7 +9,7 @@ in the [Addendum](#addendum-final-part-2).
 | Item | Location |
 |---|---|
 | Demonstration | https://starbelt.github.io/machina/ |
-| Repository | https://github.com/starbelt/machina, branch `viz-cesium-viewer-2` (Part 1: branch `viz-cesium-prototype`) |
+| Repository | https://github.com/starbelt/machina, branch `main` (Part 1: branch `viz-cesium-prototype`) |
 | Page source | [`src/machina/viz/viewer_page/`](../../src/machina/viz/viewer_page/) |
 | Bundle writer | [`src/machina/viz/viewer.py`](../../src/machina/viz/viewer.py) |
 | Example | [`examples/coverage_viewer.py`](../../examples/coverage_viewer.py) |
@@ -361,15 +361,21 @@ https://starbelt.github.io/machina/
 
 ### Visuals
 
-![Iterate 3 of the solve, on the public demonstration](img/iterates.png)
+![Iterate 11 of the solve, selected on the slider](img/iterates.png)
+
+![Track view: the Sun arrow and the dashed arc of the orbit ring in the Earth's shadow](img/sun.png)
+
+![Site view during a pass: the satellite, the link line and the Sun arrow](img/site-view.png)
 
 | View | File |
 |---|---|
-| Solution, all panels | [`img/overview.png`](img/overview.png), at the top of this document |
-| Iterate 3 selected on the slider | [`img/iterates.png`](img/iterates.png), above |
-| Screen recording | `img/viewer.mp4`, in the submission archive only. The file is 179 MB and is not stored in the repository |
+| Solution, all panels. The Access panel has the eclipse figures and the sunlit share of each pass | [`img/overview.png`](img/overview.png), at the top of this document |
+| Iterate 11 selected on the slider. The satellite is in view of the site and in umbra | [`img/iterates.png`](img/iterates.png) |
+| Track view of iterate 11. Arrow from the satellite toward the Sun. The arc of the orbit ring in the Earth's shadow is dashed (Part 2, improvement 2) | [`img/sun.png`](img/sun.png) |
+| Site view during pass 3 of iterate 11. The satellite, the link line and the Sun arrow are visible. The site model is not drawn (Part 2, improvement 3) | [`img/site-view.png`](img/site-view.png) |
+| Screen recording | `img/viewer.mp4`, in the submission archive only. The file is 179 MB and is not stored in the repository. It was made for Part 1 and does not show the Part 2 additions |
 
-The images and the recording were made for Part 1 and do not show the Part 2 additions.
+The images show the local solve, which has 29 iterations. The public demonstration has 18.
 
 ### Run locally
 
@@ -452,6 +458,7 @@ specifies for this case.
   of values recomputed in Python from the bundle positions with the course scripts.
 - Result: the solution is in eclipse for 28.75 % of the window. The initial guess is in
   eclipse for 36.42 %.
+- Image: [`img/sun.png`](img/sun.png).
 
 #### 3. Site view: do not draw the site model around the camera
 
@@ -464,6 +471,7 @@ specifies for this case.
   link line and the orbit ring. The Home view shows the site model.
 - Not changed: the Site camera is inside the translucent mask cone, which tints the sky.
   This is Next Steps item 8.
+- Image: [`img/site-view.png`](img/site-view.png).
 
 ### Other changes
 
