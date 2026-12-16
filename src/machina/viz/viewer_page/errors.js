@@ -94,7 +94,7 @@ export async function guard(title, fn) {
  * Wrap a function that is handed to CesiumJS as an event listener, so that a throw becomes
  * a card instead of escaping into CesiumJS. It matters most on viewer.clock (onTick,
  * onStop): an exception there stops CesiumJS's render loop, and CesiumJS neither raises an
- * event nor logs it. The listener keeps being called afterwards; one failure is reported
+ * event nor logs it. The listener keeps being called afterward; one failure is reported
  * once, however often it repeats.
  */
 export function listener(title, fn) {

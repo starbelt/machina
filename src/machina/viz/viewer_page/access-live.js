@@ -1,28 +1,23 @@
 // access-live.js -- the clock and the look angles, measured in the browser.
 //
 // installLive(viewer, {panel, getScene, getDesign}) -> {seek(seconds)}
-//   panel         the access panel (panel-access.js), which knows no CesiumJS. It is given
-//                   panel.setTime(seconds)    seconds after the scene's epoch
-//                   panel.setLive(measured)   {elevationDeg, azimuthDeg, rangeKm} at the clock
-//                                             time, or null when there is nothing to measure
+//   panel         the access panel (panel-access.js); it is given setTime(seconds after the
+//                 epoch) and setLive({elevationDeg, azimuthDeg, rangeKm, sunVisible} | null)
 //   getScene()    the Scene of designs.js for the design on the globe, or null
 //   getDesign()   the design JSON the panels are showing
 //   seek(seconds) moves the viewer's clock to epoch + seconds and updates the panel at once
 //
 // lookAngles(bodyPosition, sitePosition) -> {elevation, azimuth, range} | null
-//   Two Earth-fixed positions in, radians, radians and metres out. The readout here and the
-//   site view of camera.js both use it, so the camera and the numbers cannot disagree.
-//
-// One listener on the viewer's clock sends the panel the time and the look angles every
-// PUSH_EVERY_MS. Every update asks getScene() and getDesign() afresh, so a design switch
-// needs no code here.
+//   Earth-fixed positions in; radians, radians and meters out. The site view of camera.js
+//   uses it too, so the camera and the numbers cannot disagree.
 //
 // Python computes the same look angles (design.scene.access[0]). At its sample times the two
 // agree to 0.00014 deg in elevation, 0.0011 deg in azimuth and 3 m in range. Between samples
-// the panel's "Model at ..." line is a linear interpolation of samples 30 s apart, and is off
-// by up to 0.80 deg and 2.8 km near the top of a high pass.
+// the panel's "Model at ..." line interpolates samples 30 s apart, and is off by up to
+// 0.80 deg and 2.8 km near the top of a high pass.
 
 import {listener} from "./errors.js";
+import {sunFixed, sunFraction} from "./sun.js";
 
 // Nothing at the top level may touch `Cesium`: the module is imported even when the CesiumJS
 // script failed to load.
@@ -37,12 +32,9 @@ function clamp(value, low, high) {
 let scratch = null;
 
 /**
- * Where a body is in the sky of a site.
- *
- * bodyPosition, sitePosition   Cesium.Cartesian3, Earth-fixed, metres
- * Returns {elevation, azimuth, range}: elevation in radians above the site's horizontal
- * plane, azimuth in radians clockwise from north in [0, 2 pi), range in metres. Returns null
- * when the two positions are the same point.
+ * Where a body is in the sky of a site; both positions are Earth-fixed Cartesian3, meters.
+ * Returns elevation in radians above the site's horizontal plane, azimuth in radians
+ * clockwise from north in [0, 2 pi) and range in meters, or null when the two are one point.
  */
 export function lookAngles(bodyPosition, sitePosition) {
   if (scratch === null) {
@@ -54,11 +46,11 @@ export function lookAngles(bodyPosition, sitePosition) {
   }
   // The site's east-north-up frame. "Up" is the normal of the ellipsoid, the same vertical
   // Python uses (geometry.site_ecef in machina.astro), not the direction from the Earth's
-  // centre; the two differ by up to 0.19 deg, so this choice is what makes the numbers agree.
+  // center; the two differ by up to 0.19 deg, so this choice is what makes the numbers agree.
   Cesium.Transforms.eastNorthUpToFixedFrame(sitePosition, Cesium.Ellipsoid.WGS84,
                                             scratch.toFixed);
   Cesium.Matrix4.inverseTransformation(scratch.toFixed, scratch.toLocal);
-  // v = (east, north, up) in metres.
+  // v = (east, north, up) in meters.
   const v = Cesium.Matrix4.multiplyByPoint(scratch.toLocal, bodyPosition, scratch.local);
 
   const range = Cesium.Cartesian3.magnitude(v);
@@ -86,13 +78,13 @@ export function installLive(viewer, {panel, getScene, getDesign}) {
   const siteAt = new Cesium.Cartesian3();
 
   // ---- measure ---------------------------------------------------------------------------
-  // The look angles at `time` from the two entities' own positions, in the panel's units:
-  // {elevationDeg, azimuthDeg, rangeKm}, or null when either has no position then.
+  // The look angles and the Sun at `time` from the two entities' own positions, in the
+  // panel's units, or null when either has no position then.
   function measure(scene, access, time) {
     // `access.body` and `access.site` are entity ids of the design's CZML.
     const body = scene.source.entities.getById(access.body);
     const site = scene.source.entities.getById(access.site);
-    // Earth-fixed, metres. The body's position is undefined outside its samples.
+    // Earth-fixed, meters. The body's position is undefined outside its samples.
     const b = body?.position?.getValue(time, bodyAt);
     const s = site?.position?.getValue(time, siteAt);
     if (!b || !s) {
@@ -107,6 +99,7 @@ export function installLive(viewer, {panel, getScene, getDesign}) {
       elevationDeg: Cesium.Math.toDegrees(angles.elevation),
       azimuthDeg: Cesium.Math.toDegrees(angles.azimuth),
       rangeKm: angles.range / 1000,
+      sunVisible: sunFraction(b, sunFixed(time)),
     };
   }
 
