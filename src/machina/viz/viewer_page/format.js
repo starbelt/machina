@@ -62,11 +62,13 @@ export function duration(seconds) {
   if (seconds === null || seconds === undefined) {
     return "–";
   }
-  if (seconds < 60) {
+  if (seconds < 59.95) {
     return `${seconds.toFixed(1)} s`;
   }
-  if (seconds < 3600) {
-    return `${Math.floor(seconds / 60)} min ${String(Math.round(seconds % 60)).padStart(2, "0")} s`;
+  // Rounded before it is split, so 1919.6 s reads "32 min 00 s" and not "31 min 60 s".
+  const whole = Math.round(seconds);
+  if (whole < 3600) {
+    return `${Math.floor(whole / 60)} min ${String(whole % 60).padStart(2, "0")} s`;
   }
   const minutes = Math.round(seconds / 60);
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
