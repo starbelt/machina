@@ -1,33 +1,30 @@
 // panel-access.js -- when the site sees the satellite: the measure that is optimized, drawn.
 //
-// Statistics over the window; a chart of the satellite's elevation at the site with the
-// mask, the time above it shaded (what the solver maximizes, through a smooth step, so the
-// objective and the hard count differ slightly), the passes and eclipses as bands and, on
-// request, the evaluation points colored by score; a readout at the clock time; and the
-// passes as rows that move the clock.
+// The elevation of the satellite at the site over the whole window, the mask as a rule, and
+// the time above the mask shaded: that shaded time over the window is what the solver
+// maximizes (through a smooth step, so the objective and the hard count differ slightly and
+// both are shown). The points the objective was evaluated at can be laid over the curve,
+// coloured by their score; the same checkbox reports its state through onPoints(visible),
+// which app.js passes to the globe. Below it: pass statistics, a readout at the clock time,
+// and the passes as rows that move the clock.
 //
-// DOM and SVG only, no CesiumJS: setTime and setLive are called by access-live.js and
-// setSun by app.js; onSeek(seconds after the epoch) and onPoints(visible) report clicks.
+// This module is DOM and SVG only. It knows no CesiumJS: access-live.js feeds it the clock
+// (setTime) and the look angles it measures in the browser (setLive), and is told where to
+// move the clock through onSeek(seconds after the epoch).
 
 import {createChart} from "./chart.js";
 import {duration, h, interpolate, num, percent, utc} from "./format.js";
 
 const HOUR = 3600;
-const ECLIPSE = "rgba(128, 128, 128, 0.4)";    // the chart's eclipse bands and their legend
 const PAD_S = 600;      // context shown around a pass when the chart zooms to it
 
-function sunState(fraction) {
-  return fraction === 1 ? "sunlight" : fraction === 0 ? "umbra" : "penumbra";
-}
-
-function scoreColor(score) {
+function scoreColour(score) {
   const s = Math.min(Math.max(score, 0), 1);
   return `hsl(50, 95%, ${(22 + 48 * s).toFixed(0)}%)`;
 }
 
 export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}} = {}) {
   const stats = h("div", {class: "readout"});
-  const sunStats = h("div", {class: "readout"});
   const chartBox = h("div");
   const showPoints = h("input", {type: "checkbox"});
   const pointsLabel = h("span", {text: "evaluation points"});
@@ -38,12 +35,11 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
   const empty = h("p", {class: "note", hidden: true,
     text: "This design has no access analysis: no component of the problem describes a site."});
   const content = h("div", {},
-    h("h2", {text: "Over the window"}), stats, sunStats,
+    h("h2", {text: "Over the window"}), stats,
     h("h2", {text: "Elevation at the site"}), chartBox,
     h("div", {class: "legend"},
       h("label", {}, showPoints, " ", pointsLabel),
       h("span", {}, h("i", {style: "background: rgba(0, 255, 255, 0.4)"}), "above the mask"),
-      h("span", {}, h("i", {style: `background: ${ECLIPSE}`}), "eclipse"),
       whole),
     h("h2", {text: "Now"}), live, model,
     h("h2", {text: "Passes"}), passes);
@@ -55,21 +51,16 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
     onPick: (hours) => onSeek(hours * HOUR),
   });
 
-  let state = null;       // {access, samples, epochIso, window, hours, rows, sun}
+  let state = null;       // {access, samples, epochIso, hours, rows}
   let lastLive = null;
 
   function draw() {
     const {access, samples, hours} = state;
     const mask = access.mask_deg ?? 0;
     const data = {
-      bands: [
-        ...(state.sun?.eclipses ?? []).map((e) => ({
-          x0: e.start_s / HOUR, x1: e.end_s / HOUR, color: ECLIPSE,
-          title: `Eclipse: ${duration(e.end_s - e.start_s)}`})),
-        ...access.windows.map((w, i) => ({
-          x0: w.rise_s / HOUR, x1: w.set_s / HOUR, color: "rgba(0, 255, 0, 0.16)",
-          title: `Pass ${i + 1}: ${duration(w.duration_s)}, ` +
-                 `peak ${num(w.peak_elevation_deg, 3)} deg`}))],
+      bands: access.windows.map((w, i) => ({
+        x0: w.rise_s / HOUR, x1: w.set_s / HOUR, color: "rgba(0, 255, 0, 0.16)",
+        title: `Pass ${i + 1}: ${duration(w.duration_s)}, peak ${num(w.peak_elevation_deg, 3)} deg`})),
       areas: [{x: hours, y: access.elevation_deg, base: mask, color: "rgba(0, 255, 255, 0.4)"}],
       lines: [{x: hours, y: access.elevation_deg, color: "#ffffff", width: 1}],
       rules: [{y: mask, color: "#ffff00", label: `mask ${num(mask, 3)} deg`},
@@ -78,7 +69,7 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
     };
     if (showPoints.checked && samples) {
       data.points.push({x: samples.t_s.map((t) => t / HOUR), y: samples.elevation_deg,
-                        colors: samples.score.map(scoreColor), r: 1.6});
+                        colors: samples.score.map(scoreColour), r: 1.6});
     }
     chart.update(data);
   }
@@ -100,8 +91,7 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
       ?? null;
     const site = scene.sites.find((s) => s.id === access.site);
     state = {access, samples, epochIso: scene.epoch.iso, window: scene.window_s,
-             hours: access.t_s.map((t) => t / HOUR), rows: [], sun: null};
-    sunStats.replaceChildren();                        // filled by setSun()
+             hours: access.t_s.map((t) => t / HOUR), rows: []};
 
     const summary = access.summary;
     stats.replaceChildren(
@@ -122,8 +112,7 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
         h("td", {text: String(i + 1)}),
         h("td", {text: utc(state.epochIso, w.rise_s) + (w.open_start ? " (already up)" : "")}),
         h("td", {class: "num", text: duration(w.duration_s)}),
-        h("td", {class: "num", text: `${num(w.peak_elevation_deg, 3)} deg`}),
-        h("td", {class: "num"}));                      // sunlit: filled by setSun()
+        h("td", {class: "num", text: `${num(w.peak_elevation_deg, 3)} deg`}));
       row.addEventListener("click", () => {
         chart.setView(Math.max(w.rise_s - PAD_S, 0) / HOUR,
                       Math.min(w.set_s + PAD_S, state.window) / HOUR);
@@ -134,9 +123,7 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
     passes.replaceChildren(access.windows.length
       ? h("table", {class: "grid"},
           h("tr", {}, h("th", {text: "#"}), h("th", {text: `Rise at ${site?.label ?? "the site"} (UTC)`}),
-            h("th", {class: "num", text: "Duration"}), h("th", {class: "num", text: "Peak"}),
-            h("th", {class: "num", text: "Sunlit", title: "Share of the pass with the " +
-                                                          "satellite in full sunlight"})),
+            h("th", {class: "num", text: "Duration"}), h("th", {class: "num", text: "Peak"})),
           state.rows)
       : h("p", {class: "note", text: "The site never sees the satellite above the mask in this window."}));
 
@@ -159,44 +146,23 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
       `${num(el, 4)} deg, range ${num(range, 5)} km.`;
   }
 
-  /** {eclipses, umbra} from sun.js: the eclipse statistics, chart bands and Sunlit column. */
-  function setSun(sun) {
-    if (!state) { return; }
-    state.sun = sun;
-    const total = (spans) => spans.reduce((sum, e) => sum + e.end_s - e.start_s, 0);
-    sunStats.replaceChildren(
-      stat("in eclipse (Sun partly or fully hidden)", percent(total(sun.eclipses) / state.window)),
-      stat("in umbra (Sun fully hidden)", percent(total(sun.umbra) / state.window)),
-      stat("eclipses", String(sun.eclipses.length)),
-      stat("longest eclipse",
-           duration(Math.max(0, ...sun.eclipses.map((e) => e.end_s - e.start_s)))));
-    state.access.windows.forEach((w, i) => {
-      const dark = sun.eclipses.reduce((sum, e) => sum +
-        Math.max(0, Math.min(e.end_s, w.set_s) - Math.max(e.start_s, w.rise_s)), 0);
-      state.rows[i].lastChild.textContent = percent(1 - dark / w.duration_s, 0);
-    });
-    draw();
-  }
-
   /**
-   * {elevationDeg, azimuthDeg, rangeKm, sunVisible} measured in the browser at the clock
-   * time, or null. The look angles are shown beside the model's own series as a check.
+   * Look angles measured in the browser at the clock time, or null when there are none:
+   * {elevationDeg, azimuthDeg, rangeKm}. Shown beside the model's own series as a check.
    */
   function setLive(measured) {
     lastLive = measured;
     const cell = (label, text) => h("div", {}, h("b", {text}), h("span", {text: label}));
     if (!measured) {
       live.replaceChildren(cell("elevation", "–"), cell("azimuth", "–"),
-                           cell("range", "–"), cell("Sun seen from the satellite", "–"));
+                           cell("range", "–"));
       return;
     }
     const inView = state && measured.elevationDeg >= (state.access.mask_deg ?? 0);
     live.replaceChildren(
       cell(inView ? "elevation, in view" : "elevation", `${num(measured.elevationDeg, 4)}°`),
       cell("azimuth", `${num(measured.azimuthDeg, 4)}°`),
-      cell("range", `${num(measured.rangeKm, 5)} km`),
-      cell(`Sun seen from the satellite (${sunState(measured.sunVisible)})`,
-           percent(measured.sunVisible, 1)));
+      cell("range", `${num(measured.rangeKm, 5)} km`));
   }
 
   showPoints.addEventListener("change", () => {
@@ -206,5 +172,5 @@ export function createAccessPanel(root, {onSeek = () => {}, onPoints = () => {}}
   whole.addEventListener("click", () => chart.setView());
   setLive(null);
 
-  return {setDesign, setTime, setLive, setSun, redraw: () => state && chart.redraw()};
+  return {setDesign, setTime, setLive, redraw: () => state && chart.redraw()};
 }

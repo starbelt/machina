@@ -283,7 +283,7 @@ class TestScene:
                                    length / math.tan(math.radians(10.0)), rtol=1e-9)
         assert mask["cylinder"]["bottomRadius"] == 0.0
 
-    def test_track_is_earth_fixed_and_in_meters(self, solved):
+    def test_track_is_earth_fixed_and_in_metres(self, solved):
         _, _, out = solved
         position = {p["id"]: p for p in self.packets(out)}[BODY]["position"]
         assert position["referenceFrame"] == "FIXED" and position["epoch"] == EPOCH_ISO
@@ -312,12 +312,12 @@ class TestScene:
         assert set(link["properties"]) == {"elevation_deg", "range_km"}
         assert link["properties"]["range_km"]["epoch"] == EPOCH_ISO
 
-    def test_designs_are_colored_by_kind(self, solved):
+    def test_designs_are_coloured_by_kind(self, solved):
         _, _, out = solved
-        def color(design):
+        def colour(design):
             body = {p["id"]: p for p in self.packets(out, design)}[BODY]
             return body["point"]["color"]["rgba"]
-        assert color("initial") != color("solution")
+        assert colour("initial") != colour("solution")
 
 
 class TestWithoutResult:
@@ -451,12 +451,12 @@ class TestIterates:
         assert read(out / "designs/solution.json")["iteration"] == last
         assert not (out / f"designs/iterate-{last:03d}.json").exists()
 
-    def test_iterates_have_a_color_of_their_own(self, recorded):
+    def test_iterates_have_a_colour_of_their_own(self, recorded):
         _, _, out = recorded
-        def color(design):
+        def colour(design):
             body = {p["id"]: p for p in read(out / f"designs/{design}.czml")}[BODY]
             return body["point"]["color"]["rgba"]
-        assert color("iterate-001") not in (color("initial"), color("solution"))
+        assert colour("iterate-001") not in (colour("initial"), colour("solution"))
 
     def test_without_a_headline_the_objective_is_the_number_watched(self, tmp_path):
         problem = dial_problem(Plain())
@@ -606,7 +606,7 @@ class TestOptions:
         with pytest.raises(ValueError, match="'minimize' or 'maximize'"):
             viewer.export(tmp_path, problem, headline={"path": "x", "sense": "up"})
         with pytest.raises(ValueError, match="headline takes"):
-            viewer.export(tmp_path, problem, headline={"path": "x", "color": "red"})
+            viewer.export(tmp_path, problem, headline={"path": "x", "colour": "red"})
         with pytest.raises(ValueError, match="'number' or 'percent'"):
             viewer.export(tmp_path, problem, headline={"path": "x", "format": "ratio"})
 

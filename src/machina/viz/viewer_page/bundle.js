@@ -14,7 +14,7 @@
 //                        that draws it, or null), objective[], headline[], violation[],
 //                        inf_pr[], inf_du[], mu[] (null when the solver reports none),
 //                        tolerance, variables[] and constraints[] {path, value[], multiplier[]}
-// Times in a scene are seconds after the epoch; angles are degrees; lengths kilometers.
+// Times in a scene are seconds after the epoch; angles are degrees; lengths kilometres.
 
 import {ViewerError} from "./errors.js";
 

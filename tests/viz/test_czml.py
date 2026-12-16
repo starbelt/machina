@@ -11,7 +11,7 @@ TestTimes       -- iso() and interval()
 TestDocument    -- the document packet and its clock
 TestPacket      -- ids, parents, availability, graphics names
 TestPositions   -- sampled, constant, cartographic and reference positions
-TestColors     -- rgba() and lerp_color()
+TestColours     -- rgba() and lerp_color()
 TestGraphics    -- point, label, path, model, cylinder, polyline
 TestWriter      -- dumps() checks, rounding, byte stability; write() endings
 TestTimeDynamic -- instant(), interval-valued booleans, links by reference, sampled numbers
@@ -163,7 +163,7 @@ class TestPositions:
             czml.reference_position("")
 
 
-class TestColors:
+class TestColours:
 
     def test_rgba_is_four_integers(self):
         assert czml.rgba(1, 2, 3) == {"rgba": [1, 2, 3, 255]}
@@ -262,7 +262,7 @@ class TestWriter:
         assert czml.dumps(reversed_keys) == forward
         assert czml.dumps(sat_packets()) == forward
 
-    def test_floats_are_rounded_and_negative_zero_normalized(self):
+    def test_floats_are_rounded_and_negative_zero_normalised(self):
         doc = czml.document("x", T0, STOP)
         packets = [doc, czml.packet("p", position=czml.constant_position(
             (1.23456789, -0.0, 1e-9)))]

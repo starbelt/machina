@@ -14,7 +14,7 @@
 //              satellite in the middle of the view; the mouse is off
 //   Track      a frame that moves with the satellite; a drag orbits the satellite
 //   Inertial   ICRF: the camera holds still among the stars while the Earth turns underneath;
-//              a drag orbits the Earth's center
+//              a drag orbits the Earth's centre
 //   Next pass  an action, not a mode: puts the clock PASS_LEAD_S before the next rise, plays
 //              at PASS_MULTIPLIER and goes to Site
 //
@@ -34,7 +34,7 @@ const HOME_HEIGHT_M = 2.4e7;
 const HOME_FLIGHT_S = 1.0;       // how long the Home button's flight takes; 0 would jump
 
 // Track: where the camera rides, in the frame CesiumJS follows a satellite in (x along the
-// motion, y along the orbit normal, z away from the Earth's center): 9000 km behind and
+// motion, y along the orbit normal, z away from the Earth's centre): 9000 km behind and
 // 6000 km above. Without any offset CesiumJS puts the camera 100 m from the satellite.
 const TRACK_OFFSET_M = [-9.0e6, 0, 6.0e6];
 
@@ -150,10 +150,10 @@ export function installCameras(viewer, toolbar, context) {
 
   // ---- leaving a mode --------------------------------------------------------------------
   // Undo whatever any mode may have set up: no flight, nothing tracked, the Earth-fixed
-  // frame, the mouse on. The camera stays where it was (a canceled flight stops where it
+  // frame, the mouse on. The camera stays where it was (a cancelled flight stops where it
   // is), so every mode places the camera outright.
   function release() {
-    // First: CesiumJS turns the mouse back on when a flight ends or is canceled, so
+    // First: CesiumJS turns the mouse back on when a flight ends or is cancelled, so
     // enableInputs has to be set after this.
     camera.cancelFlight();
     viewer.trackedEntity = undefined;
@@ -215,11 +215,11 @@ export function installCameras(viewer, toolbar, context) {
   }
 
   // Runs every frame while the mode is "inertial". lookAtTransform(frame, offset) puts the
-  // camera at `offset` in `frame`, looking at its origin (the Earth's center) with its z axis
+  // camera at `offset` in `frame`, looking at its origin (the Earth's centre) with its z axis
   // (celestial north) up. The frame is the inertial axes as they sit in the Earth-fixed frame
   // at `time`, so camera.position is the camera's place in inertial axes, and giving it back
   // every frame holds it there. A drag or a zoom changes camera.position and so still works;
-  // the view always faces the Earth's center, so a view tilted in Home is turned on entry.
+  // the view always faces the Earth's centre, so a view tilted in Home is turned on entry.
   function holdInertial(time) {
     const toFixed = Cesium.Transforms.computeIcrfToFixedMatrix(time, rotation);
     if (!toFixed) {
@@ -234,7 +234,7 @@ export function installCameras(viewer, toolbar, context) {
   // ---- SITE ------------------------------------------------------------------------------
   // Runs every frame while the mode is "site", and once when the mode is entered.
   function standAtSite(p, time) {
-    // Earth-fixed, meters. Outside the body's samples the view stays as it was.
+    // Earth-fixed, metres. Outside the body's samples the view stays as it was.
     const s = p.site?.position?.getValue(time, sitePosition);
     const b = p.body?.position?.getValue(time, bodyPosition);
     if (!s || !b) {
